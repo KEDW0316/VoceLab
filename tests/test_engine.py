@@ -140,3 +140,20 @@ def test_play_start_frame_seeks(fake_sd):
     out = np.zeros((10, 1), dtype="float32")
     cb(out, 10, None, None)
     assert out[0, 0] == 100.0 and out[9, 0] == 109.0
+
+
+def test_play_ab_region_loop_and_live_gain(fake_sd):
+    """A–B 구간 반복 시 end_frame에서 start_frame으로 되감기며 실시간 볼륨이 반영된다."""
+    eng = AudioEngine()
+    eng.last_recording = (0.4 * np.ones((100, 1), dtype="float32"))
+    # 인덱스 값 구분을 위해 0.01 * index 신호 사용
+    eng.last_recording = (np.arange(100, dtype="float32") * 0.01).reshape(-1, 1)
+    eng.playback_gain = 0.5
+    eng.play(loop=True, start_frame=10, end_frame=14)
+    cb = fake_sd.streams[0].kw["callback"]
+    out = np.zeros((6, 1), dtype="float32")
+    cb(out, 6, None, None)
+    # 원본: [0.10, 0.11, 0.12, 0.13, 0.10, 0.11] × gain 0.5
+    expected = np.array([0.05, 0.055, 0.06, 0.065, 0.05, 0.055], dtype="float32")
+    assert np.allclose(out[:, 0], expected, atol=1e-5)
+

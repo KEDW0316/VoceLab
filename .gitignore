@@ -27,3 +27,4 @@ sessions/
 .vscode/
 .idea/
 .DS_Store
+.gstack/

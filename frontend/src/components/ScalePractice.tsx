@@ -1,23 +1,31 @@
-import { useEffect, useState } from "react";
-import { ChevronDown, ChevronUp, Music2, Play } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { ChevronDown, ChevronUp, Music2, Play, Volume2 } from "lucide-react";
 import type { Scale } from "@/lib/types";
 import { api, whenBackendReady } from "@/lib/api";
 import { loadPref, savePref } from "@/lib/storage";
 import { useI18n } from "@/lib/i18n";
-import { SCALE_EN, solfegeTokens } from "@/lib/content";
+import { SCALE_EN, solfegeTokens, tonicDisplay } from "@/lib/content";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 
 const NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-const TONICS = [3, 4, 5].flatMap((o) =>
-  NOTES.filter((n) => !(o === 5 && n !== "C")).map((n) => `${n}${o}`)
+const TONICS = [2, 3, 4, 5].flatMap((o) =>
+  NOTES.filter((n) => !(o === 5 && n !== "C" && n !== "D" && n !== "E")).map((n) => `${n}${o}`)
 );
 
-export function ScalePractice() {
+interface Props {
+  guideVolume: number; // 0..120 (%)
+  onGuideVolumeChange: (pct: number) => void;
+}
+
+export function ScalePractice({ guideVolume, onGuideVolumeChange }: Props) {
   const { lang, t } = useI18n();
   const [scales, setScales] = useState<Scale[]>([]);
   const [scaleKey, setScaleKey] = useState("");
-  const [tonic, setTonic] = useState(() => loadPref("tonic") || "C4");
+  const [tonic, setTonic] = useState(() => {
+    const saved = loadPref("tonic");
+    return saved && TONICS.includes(saved) ? saved : "C4";
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -31,9 +39,9 @@ export function ScalePractice() {
           return s.some((x) => x.key === saved) ? saved! : s[0].key;
         });
       });
-    load(); // 즉시 로드(백엔드 없으면 목, 있으면 실제) — 목록이 절대 비지 않게
+    load();
     whenBackendReady().then((real) => {
-      if (real) load(); // 백엔드 준비되면 실제 목록(17종)으로 갱신
+      if (real) load();
     });
     return () => {
       cancelled = true;
@@ -47,70 +55,124 @@ export function ScalePractice() {
     savePref("tonic", tonic);
   }, [tonic]);
 
+  const transpose = useCallback(
+    (d: number) => {
+      const idx = TONICS.indexOf(tonic);
+      const next = (idx === -1 ? TONICS.indexOf("C4") : idx) + d;
+      if (next >= 0 && next < TONICS.length) setTonic(TONICS[next]);
+    },
+    [tonic]
+  );
+
+  // [ / ] 단축키로 스케일 키 반음 내림/올림
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (e.key === "[") {
+        e.preventDefault();
+        transpose(-1);
+      } else if (e.key === "]") {
+        e.preventDefault();
+        transpose(1);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [transpose]);
+
   const scale = scales.find((s) => s.key === scaleKey);
-  // 솔페지는 이동도(movable-do)라 토닉과 무관 — 스케일 데이터의 값을 그대로 사용
   const solfege = scale?.solfege ?? "";
-  // EN일 땐 영어 이름/설명/음절로 덮어씀
   const en = (s: Scale) => (lang === "en" ? SCALE_EN[s.key] : undefined);
   const nameOf = (s: Scale) => en(s)?.name ?? s.name;
 
-  const transpose = (d: number) => {
-    const i = TONICS.indexOf(tonic) + d;
-    if (i >= 0 && i < TONICS.length) setTonic(TONICS[i]);
-  };
-
   return (
-    <div className="vl-card p-3">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="vl-card space-y-2.5 p-3">
+      <div className="flex items-center justify-between gap-2">
         <div className="vl-head">
-          <Music2 className="h-3.5 w-3.5" />
+          <Music2 className="h-3.5 w-3.5 text-primary" />
           {t("panel.scales")}
         </div>
 
-        <div className="min-w-[180px] flex-1">
-          <Select value={scaleKey} onChange={(e) => setScaleKey(e.target.value)}>
-            {scales.map((s) => (
-              <option key={s.key} value={s.key}>
-                {nameOf(s)}
-              </option>
-            ))}
-          </Select>
+        {/* 가이드 톤 전용 볼륨 슬라이더 */}
+        <div className="flex items-center gap-1.5" title={t("scales.guideVol")}>
+          <Volume2 className="h-3.5 w-3.5 text-muted-foreground" />
+          <input
+            type="range"
+            min={0}
+            max={120}
+            step={5}
+            value={guideVolume}
+            onChange={(e) => onGuideVolumeChange(Number(e.target.value))}
+            className="h-1 w-16 cursor-pointer accent-[hsl(var(--primary))]"
+          />
+          <span className="num w-8 text-right text-[10px] text-muted-foreground">{guideVolume}%</span>
         </div>
+      </div>
 
-        {/* 키 트랜스포즈 */}
-        <div className="flex items-center gap-1 rounded-md bg-secondary/60 p-1">
-          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => transpose(-1)} title={t("scales.transpose.down")}>
-            <ChevronDown className="h-4 w-4" />
-          </Button>
-          <span className="num w-9 text-center text-sm font-semibold">{tonic}</span>
-          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => transpose(1)} title={t("scales.transpose.up")}>
-            <ChevronUp className="h-4 w-4" />
+      <div className="space-y-1.5">
+        <Select value={scaleKey} onChange={(e) => setScaleKey(e.target.value)}>
+          {scales.map((s) => (
+            <option key={s.key} value={s.key}>
+              {nameOf(s)}
+            </option>
+          ))}
+        </Select>
+
+        <div className="flex items-center justify-between gap-2">
+          {/* 키 트랜스포즈 */}
+          <div className="flex flex-1 items-center justify-between rounded-md bg-secondary/60 px-1.5 py-0.5">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7"
+              onClick={() => transpose(-1)}
+              title={t("scales.transpose.down")}
+            >
+              <ChevronDown className="h-4 w-4" />
+            </Button>
+            <span className="num px-1 text-center text-xs font-semibold text-foreground">
+              {tonicDisplay(tonic, lang)}
+            </span>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7"
+              onClick={() => transpose(1)}
+              title={t("scales.transpose.up")}
+            >
+              <ChevronUp className="h-4 w-4" />
+            </Button>
+          </div>
+
+          <Button
+            size="sm"
+            className="h-8 shrink-0 px-3"
+            onClick={() => api.play_guide_tone(scaleKey, tonic)}
+          >
+            <Play className="h-3.5 w-3.5 fill-current" /> {t("scales.guide")}
           </Button>
         </div>
-
-        <Button onClick={() => api.play_guide_tone(scaleKey, tonic)}>
-          <Play className="h-4 w-4" /> {t("scales.guide")}
-        </Button>
       </div>
 
       {scale && (
-        <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          {/* 솔페지 pill */}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
           <div className="flex flex-wrap items-center gap-1">
             {scale.glide ? (
-              <span className="rounded-md bg-secondary px-2 py-0.5 text-xs text-foreground">{t("scales.glide")}</span>
+              <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px] text-foreground">
+                {t("scales.glide")}
+              </span>
             ) : (
               solfegeTokens(solfege, lang).map((n, i) => (
-                <span key={i} className="num rounded-md bg-secondary px-1.5 py-0.5 text-xs text-foreground">
+                <span key={i} className="num rounded bg-secondary px-1.5 py-0.5 text-[11px] text-foreground">
                   {n}
                 </span>
               ))
             )}
           </div>
-          <span className="rounded-md border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
-            {t("scales.syllable")} {en(scale)?.syllable ?? scale.syllable}
+          <span className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            {t("scales.syllable")}: {en(scale)?.syllable ?? scale.syllable}
           </span>
-          <p className="vl-label leading-snug">{en(scale)?.desc ?? scale.description}</p>
         </div>
       )}
     </div>

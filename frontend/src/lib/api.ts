@@ -1,4 +1,4 @@
-import type { PyApi } from "./types";
+import type { PyApi, ScratchTake, SessionSummary } from "./types";
 import * as mock from "./mock";
 
 declare global {
@@ -7,31 +7,67 @@ declare global {
   }
 }
 
-// pywebview가 주입한 실제 API가 있으면 사용하고, 없으면(브라우저 단독) 목으로 폴백한다.
+let mockSessionsState: SessionSummary[] = [...mock.mockSessions];
+let mockScratchState: ScratchTake[] = [...mock.mockScratchTakes];
+let mockSeq = 2;
+let mockVol = { playback: 1.0, guide: 0.45, auto_level: false };
+
 const mockApi: PyApi = {
   async list_devices() {
     return { inputs: mock.mockInputs, outputs: mock.mockOutputs };
   },
   async set_output_device() {},
+  async set_volume(playback, guide, autoLevel) {
+    mockVol = {
+      playback,
+      guide: guide ?? mockVol.guide,
+      auto_level: autoLevel ?? mockVol.auto_level,
+    };
+    return mockVol;
+  },
   async start_recording() {},
   async stop_recording() {
-    return { duration: mock.mockAnalysis.duration, waveform: mock.mockAnalysis.waveform, metrics: [], session_id: null };
+    mockSeq += 1;
+    const id = `scratch-${mockSeq}`;
+    const entry: ScratchTake = {
+      id,
+      num: mockSeq,
+      created_at: new Date().toTimeString().slice(0, 8),
+      duration: 2.2,
+      peak_db: -7.2,
+      saved_id: null,
+    };
+    mockScratchState = [entry, ...mockScratchState].slice(0, 6);
+    return {
+      duration: entry.duration,
+      waveform: mock.mockWaveform(),
+      peak_db: entry.peak_db,
+      metrics: [],
+      session_id: null,
+      scratch_id: id,
+    };
   },
   async analyze_current() {
     return mock.mockAnalysis;
   },
   async get_level() {
-    return 0.4 + Math.random() * 0.3;
+    return 0.12 + Math.random() * 0.15;
+  },
+  async get_meter() {
+    const rms = 0.1 + Math.random() * 0.12;
+    return { rms, peak: Math.min(0.95, rms * 1.9), playing: false };
   },
   async get_spectrum() {
     return mock.mockSpectrum();
   },
   async get_pitch() {
-    return { hz: 220.5, note: "A", octave: 3, cents: 8 };
+    return { hz: 220.5, note: "A", octave: 3, cents: 4 };
   },
   async start_monitor() {},
   async stop_monitor() {},
   async play() {},
+  async play_scratch() {},
+  async play_session() {},
   async stop_playback() {},
   async list_scales() {
     return mock.mockScales;
@@ -40,26 +76,88 @@ const mockApi: PyApi = {
     return mock.mockScales.find((s) => s.key === scaleKey)?.solfege ?? "";
   },
   async play_guide_tone() {},
+  async list_scratch() {
+    return mockScratchState;
+  },
+  async load_scratch(scratchId) {
+    const item = mockScratchState.find((x) => x.id === scratchId);
+    if (!item) return null;
+    return {
+      duration: item.duration,
+      waveform: mock.mockWaveform(),
+      peak_db: item.peak_db,
+      metrics: [],
+      session_id: item.saved_id,
+      scratch_id: item.id,
+    };
+  },
+  async delete_scratch(scratchId) {
+    mockScratchState = mockScratchState.filter((x) => x.id !== scratchId);
+    return true;
+  },
+  async save_take(label = "", favorite = false, scratchId = null) {
+    const rec: SessionSummary = {
+      id: `saved-${Date.now()}`,
+      created_at: new Date().toISOString(),
+      label: label.trim(),
+      favorite,
+      duration: 2.2,
+      cpps: null,
+      cpps_status: "info",
+    };
+    mockSessionsState = [rec, ...mockSessionsState];
+    if (scratchId) {
+      mockScratchState = mockScratchState.map((x) =>
+        x.id === scratchId ? { ...x, saved_id: rec.id } : x
+      );
+    }
+    return rec;
+  },
   async list_sessions() {
-    return mock.mockSessions;
+    return mockSessionsState;
   },
   async get_session(id) {
-    return id === "20260615-0815-bb" ? mock.mockAnalysisBefore : mock.mockAnalysis;
+    const found = mockSessionsState.find((s) => s.id === id);
+    if (!found) return null;
+    return {
+      duration: found.duration,
+      waveform: mock.mockWaveform(),
+      peak_db: -7.5,
+      metrics: [],
+      session_id: id,
+    };
   },
-  async delete_session() {
+  async delete_session(id) {
+    mockSessionsState = mockSessionsState.filter((s) => s.id !== id);
     return true;
   },
-  async label_session() {
+  async label_session(id, label) {
+    mockSessionsState = mockSessionsState.map((s) =>
+      s.id === id ? { ...s, label: label.trim() } : s
+    );
     return true;
   },
-  async play_session() {},
+  async toggle_favorite(id) {
+    let updated: SessionSummary | null = null;
+    mockSessionsState = mockSessionsState.map((s) => {
+      if (s.id !== id) return s;
+      updated = { ...s, favorite: !s.favorite };
+      return updated;
+    });
+    return updated;
+  },
+  async clear_unstarred_sessions(keepLabeled = true) {
+    const before = mockSessionsState.length;
+    mockSessionsState = mockSessionsState.filter(
+      (s) => s.favorite || (keepLabeled && s.label.trim().length > 0)
+    );
+    return before - mockSessionsState.length;
+  },
 };
 
 export const isBackendReady = () =>
   typeof window !== "undefined" && !!window.pywebview?.api;
 
-// pywebview는 'pywebviewready' 시점에 api를 주입한다. 마운트 즉시 판단하면
-// 백엔드가 있는데도 목 데이터를 깔게 되므로, 준비를 기다린 뒤 한 번만 확정한다.
 let _readyPromise: Promise<boolean> | null = null;
 export function whenBackendReady(timeoutMs = 2000): Promise<boolean> {
   if (_readyPromise) return _readyPromise;
@@ -78,7 +176,7 @@ export function whenBackendReady(timeoutMs = 2000): Promise<boolean> {
     const start = Date.now();
     const poll = window.setInterval(() => {
       if (isBackendReady()) finish(true);
-      else if (Date.now() - start > timeoutMs) finish(false); // 진짜 브라우저 → 데모
+      else if (Date.now() - start > timeoutMs) finish(false);
     }, 100);
   });
   return _readyPromise;

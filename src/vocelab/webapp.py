@@ -1,16 +1,15 @@
 """pywebview 백엔드 — 웹 프론트엔드(frontend/dist)에 Python API를 노출한다.
 
 프론트엔드는 `window.pywebview.api.<method>()`로 아래 Api 메서드를 호출한다.
-기존 모듈(audio/analysis/scales/synth/references)을 그대로 재사용하고, 결과를
-JSON 직렬화 가능한 dict/list로 변환해 돌려준다.
-
-페이로드 변환 함수는 모듈 함수로 분리해 하드웨어 없이 단위 테스트할 수 있게 한다.
+오디오·DSP·보관함 모듈은 UI 비의존으로 유지하며, 페이로드 변환 함수는 순수 함수로 분리해
+하드웨어 없이 단위 테스트할 수 있게 한다.
 """
 
 from __future__ import annotations
 
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -20,10 +19,13 @@ from vocelab.analysis.metrics import VoiceMetrics, to_mono_f64
 from vocelab.analysis.rating import direction, rate
 from vocelab.analysis.references import reference_for
 from vocelab.audio import AudioEngine, input_devices, output_devices
-from vocelab.dsp import representative_window, spectrum
+from vocelab.dsp import representative_window, spectrum, time_stretch
 from vocelab.scales import SCALES, get_scale
 from vocelab.sessions import SessionStore
 from vocelab.synth import freq_to_note, note_name_to_freq, solfege, synthesize
+
+MAX_SCRATCH_TAKES = 6
+
 
 # ---- 페이로드 변환 (순수, 테스트 가능) -------------------------------------
 
@@ -75,8 +77,17 @@ def waveform_payload(samples: np.ndarray, points: int = 600) -> list[float]:
     return [round(float(v), 4) for v in env]
 
 
+def peak_dbfs(samples: np.ndarray) -> float:
+    mono = to_mono_f64(samples)
+    if mono.size == 0:
+        return -100.0
+    peak = float(np.max(np.abs(mono)))
+    if peak <= 1e-6:
+        return -100.0
+    return round(float(20.0 * np.log10(peak)), 1)
+
+
 def analysis_payload(samples: np.ndarray, samplerate: int) -> dict:
-    # 스펙트로그램은 lean UI에서 제거됨 → 계산하지 않음(특히 긴 녹음에서 큰 비용 절감)
     return {
         "duration": round(len(samples) / samplerate, 3) if len(samples) else 0.0,
         "waveform": waveform_payload(samples),
@@ -99,6 +110,17 @@ def device_payload(dev) -> dict:
     return {"index": dev.index, "label": dev.label}
 
 
+def _scratch_summary(item: dict) -> dict:
+    return {
+        "id": item["id"],
+        "num": item["num"],
+        "created_at": item["created_at"],
+        "duration": item["duration"],
+        "peak_db": item["peak_db"],
+        "saved_id": item["saved_id"],
+    }
+
+
 # ---- pywebview에 노출되는 API ----------------------------------------------
 
 
@@ -107,7 +129,10 @@ class Api:
         self.engine = AudioEngine()
         self._output_index: int | None = None
         self.store = store or SessionStore()
-        self._last_data: np.ndarray | None = None  # 분석 대기 중인 최근 녹음
+        self._last_data: np.ndarray | None = None
+        self._scratch: list[dict] = []
+        self._scratch_seq: int = 0
+        self._active_scratch_id: str | None = None
 
     # 장치
     def list_devices(self) -> dict:
@@ -122,31 +147,68 @@ class Api:
     def set_output_device(self, index) -> None:
         self._output_index = None if index is None else int(index)
 
-    # 녹음/분석
+    # 볼륨 / 오디오 출력 설정
+    def set_volume(
+        self,
+        playback: float = 1.0,
+        guide: float | None = None,
+        auto_level: bool | None = None,
+    ) -> dict:
+        self.engine.playback_gain = float(np.clip(float(playback), 0.0, 2.0))
+        if guide is not None:
+            self.engine.guide_gain = float(np.clip(float(guide), 0.0, 1.5))
+        if auto_level is not None:
+            self.engine.auto_level = bool(auto_level)
+        return {
+            "playback": self.engine.playback_gain,
+            "guide": self.engine.guide_gain,
+            "auto_level": self.engine.auto_level,
+        }
+
+    # 녹음 / 임시 테이크 (디스크 자동저장 X → 메모리에서만 깔끔하게 유지)
     def start_recording(self, input_index) -> None:
         device = None if input_index is None else int(input_index)
         self.engine.start_recording(device=device)
 
     def stop_recording(self) -> dict:
-        """녹음만 멈추고 즉시 가벼운 결과(길이·파형)를 반환한다.
-
-        무거운 분석/저장은 analyze_current()에서 별도로 — 재생이 분석을 기다리지 않게.
-        """
+        """녹음을 멈추고 즉시 파형·길이를 반환하며 메모리 임시 테이크 목록에 추가한다."""
         data = self.engine.stop_recording()
         self._last_data = data
+        sr = self.engine.samplerate
+        dur = round(len(data) / sr, 3) if len(data) else 0.0
+        wf = waveform_payload(data)
+        pdb = peak_dbfs(data)
+
+        scratch_id = None
+        if len(data) > 0:
+            self._scratch_seq += 1
+            scratch_id = f"scratch-{self._scratch_seq}"
+            entry = {
+                "id": scratch_id,
+                "num": self._scratch_seq,
+                "created_at": datetime.now().strftime("%H:%M:%S"),
+                "duration": dur,
+                "peak_db": pdb,
+                "waveform": wf,
+                "data": data,
+                "saved_id": None,
+            }
+            self._scratch.insert(0, entry)
+            if len(self._scratch) > MAX_SCRATCH_TAKES:
+                self._scratch = self._scratch[:MAX_SCRATCH_TAKES]
+            self._active_scratch_id = scratch_id
+
         return {
-            "duration": round(len(data) / self.engine.samplerate, 3) if len(data) else 0.0,
-            "waveform": waveform_payload(data),
+            "duration": dur,
+            "waveform": wf,
+            "peak_db": pdb,
             "metrics": [],
             "session_id": None,
+            "scratch_id": scratch_id,
         }
 
-    def analyze_current(self) -> dict:
-        """방금 녹음을 분석(지표)하고 세션에 저장한다. 재생 시작 후 백그라운드로 호출됨.
-
-        지표는 전체가 아니라 '대표 구간'(에너지 강한 ~12초)에서만 계산한다
-        — 긴 녹음 전체 지표는 의미가 옅고 느리므로. 파형·길이·저장 오디오는 전체.
-        """
+    def analyze_current(self, autosave: bool = False) -> dict:
+        """현재 테이크의 음향 지표를 계산한다 (기본은 디스크 자동저장 안 함)."""
         data = self._last_data
         if data is None or len(data) == 0:
             return {"duration": 0.0, "waveform": [], "metrics": [], "session_id": None}
@@ -155,64 +217,237 @@ class Api:
         payload = {
             "duration": round(len(data) / sr, 3),
             "waveform": waveform_payload(data),
+            "peak_db": peak_dbfs(data),
             "metrics": metrics_payload(analyze(seg, sr)),
+            "session_id": None,
         }
-        try:
-            rec = self.store.save(payload, data, sr)
-            payload["session_id"] = rec["id"]
-        except Exception:  # noqa: BLE001
-            payload["session_id"] = None
+        if autosave:
+            try:
+                rec = self.store.save(payload, data, sr)
+                payload["session_id"] = rec["id"]
+            except Exception:  # noqa: BLE001
+                payload["session_id"] = None
         return payload
 
-    # 세션(기록)
+    # 임시 테이크 관리 (메모리)
+    def list_scratch(self) -> list[dict]:
+        return [_scratch_summary(item) for item in self._scratch]
+
+    def load_scratch(self, scratch_id: str) -> dict | None:
+        item = next((x for x in self._scratch if x["id"] == scratch_id), None)
+        if item is None:
+            return None
+        self._last_data = item["data"]
+        self.engine.last_recording = item["data"]
+        self._active_scratch_id = scratch_id
+        return {
+            "duration": item["duration"],
+            "waveform": item["waveform"],
+            "peak_db": item["peak_db"],
+            "metrics": [],
+            "session_id": item["saved_id"],
+            "scratch_id": item["id"],
+        }
+
+    def delete_scratch(self, scratch_id: str) -> bool:
+        before = len(self._scratch)
+        self._scratch = [x for x in self._scratch if x["id"] != scratch_id]
+        if self._active_scratch_id == scratch_id:
+            self._active_scratch_id = self._scratch[0]["id"] if self._scratch else None
+        return len(self._scratch) < before
+
+    # 선택 보관함 저장 & 관리 (디스크 영속)
+    def save_take(
+        self,
+        label: str = "",
+        favorite: bool = False,
+        scratch_id: str | None = None,
+    ) -> dict | None:
+        """사용자가 남기기로 선택한 테이크만 이름·즐겨찾기와 함께 디스크 보관함에 저장한다."""
+        target_scratch = None
+        if scratch_id:
+            target_scratch = next((x for x in self._scratch if x["id"] == scratch_id), None)
+        elif self._active_scratch_id:
+            target_scratch = next(
+                (x for x in self._scratch if x["id"] == self._active_scratch_id), None
+            )
+
+        data = target_scratch["data"] if target_scratch is not None else self._last_data
+        if data is None or len(data) == 0:
+            return None
+
+        # 이미 저장된 임시 테이크라면 중복 생성 대신 이름/즐겨찾기만 갱신
+        if target_scratch and target_scratch.get("saved_id"):
+            existing_id = target_scratch["saved_id"]
+            if self.store.get(existing_id) is not None:
+                if label.strip():
+                    self.store.set_label(existing_id, label)
+                if favorite:
+                    self.store.set_favorite(existing_id, True)
+                doc = self.store.get(existing_id)
+                return self.store._summary(doc) if doc else None
+
+        sr = self.engine.samplerate
+        payload = {
+            "duration": round(len(data) / sr, 3),
+            "waveform": target_scratch["waveform"] if target_scratch else waveform_payload(data),
+            "peak_db": target_scratch["peak_db"] if target_scratch else peak_dbfs(data),
+            "metrics": [],
+        }
+        rec = self.store.save(
+            payload, data, sr, label=label.strip(), favorite=bool(favorite)
+        )
+        if target_scratch is not None:
+            target_scratch["saved_id"] = rec["id"]
+        return rec
+
     def list_sessions(self) -> list[dict]:
         return self.store.list()
 
     def get_session(self, sid: str) -> dict | None:
         doc = self.store.get(sid)
-        return doc["payload"] if doc else None
+        if not doc:
+            return None
+        loaded = self.store.audio(sid)
+        if loaded is not None:
+            data, _sr = loaded
+            self._last_data = data
+            self.engine.last_recording = data
+            self._active_scratch_id = None
+        payload = dict(doc["payload"])
+        payload["session_id"] = sid
+        return payload
 
     def delete_session(self, sid: str) -> bool:
+        for item in self._scratch:
+            if item.get("saved_id") == sid:
+                item["saved_id"] = None
         return self.store.delete(sid)
 
     def label_session(self, sid: str, label: str) -> bool:
         return self.store.set_label(sid, label)
 
-    def play_session(self, sid: str, loop: bool = False, start: float = 0.0) -> None:
+    def toggle_favorite(self, sid: str) -> dict | None:
+        return self.store.toggle_favorite(sid)
+
+    def clear_unstarred_sessions(self, keep_labeled: bool = True) -> int:
+        removed = self.store.clear_unstarred(keep_labeled=bool(keep_labeled))
+        remaining_ids = {s["id"] for s in self.store.list()}
+        for item in self._scratch:
+            if item.get("saved_id") and item["saved_id"] not in remaining_ids:
+                item["saved_id"] = None
+        return removed
+
+    # 재생 (일반 / A–B 구간 / 음정 유지 배속 공통)
+    def _play_buffer(
+        self,
+        buf: np.ndarray | None,
+        loop: bool = False,
+        start: float = 0.0,
+        end: float | None = None,
+        speed: float = 1.0,
+    ) -> None:
+        if buf is None or len(buf) == 0:
+            return
+        sr = self.engine.samplerate
+        spd = float(np.clip(float(speed), 0.4, 2.0))
+        s_frame = max(0, min(int(round(float(start) * sr)), len(buf) - 1))
+        e_frame = (
+            min(len(buf), int(round(float(end) * sr)))
+            if end is not None and float(end) > float(start) + 0.03
+            else None
+        )
+
+        if abs(spd - 1.0) >= 0.02:
+            seg = buf[s_frame:e_frame] if e_frame is not None else buf[s_frame:]
+            stretched = time_stretch(seg, spd, samplerate=sr)
+            self.engine.play(
+                data=stretched,
+                device=self._output_index,
+                loop=bool(loop),
+                start_frame=0,
+            )
+        else:
+            self.engine.play(
+                data=buf,
+                device=self._output_index,
+                loop=bool(loop),
+                start_frame=s_frame,
+                end_frame=e_frame,
+            )
+
+    def play(
+        self,
+        loop: bool = False,
+        start: float = 0.0,
+        end: float | None = None,
+        speed: float = 1.0,
+    ) -> None:
+        buf = self._last_data if self._last_data is not None else self.engine.last_recording
+        self._play_buffer(buf, loop=loop, start=start, end=end, speed=speed)
+
+    def play_scratch(
+        self,
+        scratch_id: str,
+        loop: bool = False,
+        start: float = 0.0,
+        end: float | None = None,
+        speed: float = 1.0,
+    ) -> None:
+        item = next((x for x in self._scratch if x["id"] == scratch_id), None)
+        if item is None:
+            return
+        self._last_data = item["data"]
+        self.engine.last_recording = item["data"]
+        self._active_scratch_id = scratch_id
+        self._play_buffer(item["data"], loop=loop, start=start, end=end, speed=speed)
+
+    def play_session(
+        self,
+        sid: str,
+        loop: bool = False,
+        start: float = 0.0,
+        end: float | None = None,
+        speed: float = 1.0,
+    ) -> None:
         loaded = self.store.audio(sid)
         if loaded is None:
             return
         data, _sr = loaded
-        self.engine.play(
-            data=data,
-            device=self._output_index,
-            loop=bool(loop),
-            start_frame=int(start * self.engine.samplerate),
-        )
+        self._play_buffer(data, loop=loop, start=start, end=end, speed=speed)
 
+    def stop_playback(self) -> None:
+        self.engine.stop_playback()
+
+    # 실시간 레벨 / 스펙트럼 / 음정
     def get_level(self) -> float:
         return float(self.engine.current_level)
 
+    def get_meter(self) -> dict:
+        return {
+            "rms": float(self.engine.current_level),
+            "peak": float(self.engine.current_peak),
+            "playing": bool(self.engine.is_playing),
+        }
+
     def get_spectrum(self) -> dict:
-        """실시간 스펙트럼(EQ 곡선)용 최근 프레임 스펙트럼."""
+        """고해상도 실시간 RTA 스펙트럼."""
         freqs, db = spectrum(self.engine.recent_samples(), self.engine.samplerate)
         return {"freqs": freqs, "db": db}
 
     def get_pitch(self) -> dict:
-        """실시간 음정 — Praat(Parselmouth) 자기상관 피치로 F0 추정 후 노트/옥타브/센트.
-
-        Praat 피치는 옥타브 점프 비용을 고려해 단순 자기상관보다 옥타브 에러에 강하다.
-        최근 버퍼(녹음 입력/재생 오디오/마이크 모니터)를 그대로 분석하므로 셋 다 공통.
-        """
+        """실시간 음정 — Praat(Parselmouth) 자기상관 피치로 F0 추정 후 노트/옥타브/센트."""
         mono = to_mono_f64(self.engine.recent_samples())
         sr = self.engine.samplerate
-        if mono.size < int(sr * 0.06):  # 60ms 미만이면 추정 불가
+        if mono.size < int(sr * 0.06):
             return {"hz": None}
+        # 최근 ~180ms만 분석해 반응 지연을 최소화하면서 저음 안정성 확보
+        tail = mono[-int(sr * 0.18) :]
         try:
             import parselmouth
 
-            snd = parselmouth.Sound(mono, sampling_frequency=sr)
-            pitch = snd.to_pitch(0.01, 65.0, 1000.0)  # (time_step, floor, ceiling)
+            snd = parselmouth.Sound(tail, sampling_frequency=sr)
+            pitch = snd.to_pitch(0.01, 65.0, 1000.0)
             freqs = pitch.selected_array["frequency"]
             voiced = freqs[freqs > 0]
             if voiced.size == 0:
@@ -224,7 +459,6 @@ class Api:
         return {"hz": round(hz, 1), "note": name, "octave": octave, "cents": cents}
 
     def start_monitor(self, input_index=None) -> None:
-        """상시 모니터 시작(녹음 안 할 때도 스펙트럼이 흐르도록)."""
         device = None if input_index is None else int(input_index)
         try:
             self.engine.start_monitor(device=device)
@@ -233,16 +467,6 @@ class Api:
 
     def stop_monitor(self) -> None:
         self.engine.stop_monitor()
-
-    # 재생
-    def play(self, loop: bool = False, start: float = 0.0) -> None:
-        sr = self.engine.samplerate
-        self.engine.play(
-            device=self._output_index, loop=bool(loop), start_frame=int(start * sr)
-        )
-
-    def stop_playback(self) -> None:
-        self.engine.stop_playback()
 
     # 스케일
     def list_scales(self) -> list[dict]:
@@ -259,15 +483,12 @@ class Api:
         if s is None:
             return
         buf = synthesize(s, note_name_to_freq(tonic), self.engine.samplerate)
-        self.engine.play(data=buf, device=self._output_index, loop=False)
+        self.engine.play(
+            data=buf, device=self._output_index, loop=False, is_guide=True
+        )
 
 
 def _dist_index() -> Path:
-    """빌드된 프론트엔드 진입점 경로.
-
-    개발: repo_root/frontend/dist/index.html
-    PyInstaller 패키지(frozen): 번들에 포함된 frontend/dist/index.html (sys._MEIPASS)
-    """
     if getattr(sys, "frozen", False):
         base = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
         return base / "frontend" / "dist" / "index.html"
@@ -275,16 +496,14 @@ def _dist_index() -> Path:
 
 
 def _runtime_dir() -> Path:
-    """번들/소스 기준 리소스 디렉터리."""
     if getattr(sys, "frozen", False):
         return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
     return Path(__file__).resolve().parents[2] / "packaging"
 
 
 def _window_icon() -> str | None:
-    """Windows 작업표시줄/창 아이콘용 .ico 경로(있으면)."""
     if sys.platform != "win32":
-        return None  # macOS는 .app 번들 아이콘이 처리
+        return None
     ico = _runtime_dir() / "icon.ico"
     return str(ico) if ico.exists() else None
 
@@ -300,7 +519,6 @@ def main() -> int:
         )
         return 1
 
-    # Windows: 작업표시줄이 python 호스트가 아닌 VoceLab으로 인식하도록 AppUserModelID 지정
     if sys.platform == "win32":
         try:
             import ctypes
@@ -311,19 +529,17 @@ def main() -> int:
 
     api = Api()
     webview.create_window(
-        "VoceLab", url=index.as_uri(), js_api=api, width=1280, height=900, min_size=(1000, 720)
+        "VoceLab", url=index.as_uri(), js_api=api, width=1320, height=900, min_size=(1020, 720)
     )
-    # VOCELAB_DEBUG=1 로 실행하면 우클릭 → 검사(개발자도구)로 콘솔 확인 가능
     debug = os.environ.get("VOCELAB_DEBUG") in ("1", "true", "True")
 
     kwargs = {"debug": debug}
     icon = _window_icon()
     if icon:
-        kwargs["icon"] = icon  # pywebview가 창/작업표시줄 아이콘으로 사용
+        kwargs["icon"] = icon
     try:
         webview.start(**kwargs)
     except TypeError:
-        # 설치된 pywebview가 icon 인자를 지원하지 않으면 무시하고 실행
         webview.start(debug=debug)
     return 0
 

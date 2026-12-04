@@ -24,7 +24,6 @@ export function detectLang(): Lang {
   return nav.toLowerCase().startsWith("ko") ? "ko" : "en";
 }
 
-// UI 크롬 문자열. {var} 는 t(key, {var}) 로 치환.
 const DICT: Record<string, { ko: string; en: string }> = {
   "donate": { ko: "후원", en: "Donate" },
   "donate.title": { ko: "개발자에게 커피 한 잔 ☕", en: "Buy the developer a coffee ☕" },
@@ -32,19 +31,21 @@ const DICT: Record<string, { ko: string; en: string }> = {
 
   // Header / Settings
   "header.settings": { ko: "설정", en: "Settings" },
-  "settings.title": { ko: "설정", en: "Settings" },
+  "settings.title": { ko: "오디오 & 언어 설정", en: "Audio & Language Settings" },
   "settings.language": { ko: "언어", en: "Language" },
-  "settings.input": { ko: "입력 장치 (마이크)", en: "Input (microphone)" },
-  "settings.output": { ko: "출력 장치 (스피커)", en: "Output (speaker)" },
-  "settings.theme": { ko: "테마", en: "Theme" },
-  "settings.theme.dark": { ko: "다크", en: "Dark" },
+  "settings.input": { ko: "입력 장치 (마이크 / 인터페이스)", en: "Input (Mic / Audio Interface)" },
+  "settings.output": { ko: "출력 장치 (헤드폰 / 스피커)", en: "Output (Headphones / Speaker)" },
+  "settings.shortcuts": {
+    ko: "단축키: Space 녹음/정지 · Enter 재생/정지 · L 반복 · [ / ] 스케일 반음 이동",
+    en: "Shortcuts: Space Rec/Stop · Enter Play/Stop · L Loop · [ / ] Transpose scale",
+  },
   "settings.done": { ko: "완료", en: "Done" },
 
   // Welcome (first run)
   "welcome.greeting": { ko: "VoceLab에 오신 걸 환영해요", en: "Welcome to VoceLab" },
   "welcome.subtitle": {
-    ko: "녹음하고 바로 듣고, Praat 기반 음향 지표로 발성을 확인하세요.",
-    en: "Record, play back instantly, and check your voice with Praat-based metrics.",
+    ko: "짧게 부르고, 멈추는 즉시 내 귀로 확인하며 발성 감각을 다듬어 보세요.",
+    en: "Record a short phrase, hear it back immediately, and refine your voice by ear.",
   },
   "welcome.lang": { ko: "언어 / Language", en: "Language / 언어" },
   "welcome.device": { ko: "입력 장치 (마이크)", en: "Input device (microphone)" },
@@ -57,104 +58,157 @@ const DICT: Record<string, { ko: string; en: string }> = {
   // Status bar
   "statusbar.noDevice": { ko: "장치 없음", en: "No device" },
 
-  // Transport
+  // Transport & Audio Mixer
   "transport.record": { ko: "녹음", en: "Record" },
   "transport.recording": { ko: "녹음 중…", en: "Recording…" },
   "transport.play": { ko: "재생", en: "Play" },
   "transport.stop": { ko: "정지", en: "Stop" },
+  "transport.autoplay": { ko: "즉시 재생", en: "Auto-play" },
+  "transport.autoplay.title": {
+    ko: "켜면 녹음을 멈추는 순간 자동으로 재생해 바로 들어볼 수 있습니다.",
+    en: "Automatically play the take the moment you stop recording.",
+  },
   "transport.loop": { ko: "반복 재생", en: "Loop" },
   "transport.loop.title": {
-    ko: "켜면 녹음을 멈추는 즉시 방금 녹음을 반복 재생합니다.",
-    en: "When on, the take loops as soon as you stop recording.",
+    ko: "전체 또는 파형에서 드래그한 A–B 구간을 계속 반복 재생합니다. (L)",
+    en: "Continuously loop the take or selected A–B waveform region. (L)",
   },
   "transport.record.start.title": { ko: "녹음 시작 (Space)", en: "Start recording (Space)" },
-  "transport.record.stop.title": { ko: "녹음 정지", en: "Stop recording" },
-  "transport.play.title": { ko: "방금 녹음 재생", en: "Play the take" },
+  "transport.record.stop.title": { ko: "녹음 정지 (Space)", en: "Stop recording (Space)" },
+  "transport.play.title": { ko: "재생 / 정지 (Enter)", en: "Play / Stop (Enter)" },
+  "transport.volume": { ko: "재생 볼륨", en: "Volume" },
+  "transport.volume.reset": { ko: "더블클릭: 100%로 초기화", en: "Double-click to reset to 100%" },
+  "transport.autolevel": { ko: "작은 소리 보정", en: "Auto-level" },
+  "transport.autolevel.title": {
+    ko: "작게 부른 발성(립트릴·가성 등)도 잘 들리도록 재생 음량을 자동 보정합니다.",
+    en: "Automatically boost quiet takes (lip trills, falsetto) to a comfortable listening level.",
+  },
+  "transport.speed": { ko: "재생 속도", en: "Speed" },
+  "transport.speed.title": {
+    ko: "음정(피치)은 그대로 유지한 채 재생 속도만 늦춰 세밀하게 들어봅니다.",
+    en: "Slow down playback while keeping exact vocal pitch.",
+  },
+  "meter.clip": { ko: "피크 주의", en: "CLIP" },
 
   // Panels
-  "panel.waveform": { ko: "파형", en: "Waveform" },
-  "panel.spectrum": { ko: "실시간 스펙트럼", en: "Live spectrum" },
-  "panel.pitch": { ko: "실시간 음정", en: "Live pitch" },
-  "panel.history": { ko: "기록", en: "History" },
-  "panel.scales": { ko: "스케일 연습", en: "Scale practice" },
+  "panel.waveform": { ko: "현재 테이크 & 파형", en: "Current Take & Waveform" },
+  "panel.spectrum": { ko: "스펙트럼 분석기 (RTA)", en: "Spectrum Analyzer (RTA)" },
+  "panel.pitch": { ko: "실시간 음정", en: "Live Pitch" },
+  "panel.library": { ko: "테이크 & 보관함", en: "Takes & Library" },
+  "panel.scales": { ko: "스케일 연습", en: "Scale Practice" },
 
+  // Pro Spectrum
   "spectrum.freeze": { ko: "프리즈", en: "Freeze" },
-  "spectrum.resume": { ko: "재개", en: "Resume" },
+  "spectrum.resume": { ko: "재개", en: "Live" },
   "spectrum.frozen": { ko: "프리즈됨", en: "Frozen" },
-  "spectrum.freeze.title": { ko: "현재 곡선을 멈춰서 고정", en: "Freeze the current curve" },
+  "spectrum.freeze.title": { ko: "현재 스펙트럼 곡선을 고정해 자세히 확인", en: "Freeze current RTA curve" },
+  "spectrum.peakHold": { ko: "피크 홀드", en: "Peak" },
+  "spectrum.peakHold.title": { ko: "배음·포먼트 최고치 잔상 표시 토글", en: "Toggle peak-hold trace" },
+  "spectrum.peakReset": { ko: "피크 초기화", en: "Reset peaks" },
+  "spectrum.tilt.title": {
+    ko: "스펙트럼 기울기 보정 (보컬 고역 배음·링 대역을 보기 쉽게 보정, 업계 표준 +3/+4.5 dB/oct)",
+    en: "Spectral tilt (industry-standard +3/+4.5 dB/oct slope for clear high-frequency harmonics)",
+  },
+  "spectrum.zone.low": { ko: "기본음(저역)", en: "Fundamental" },
+  "spectrum.zone.vowel": { ko: "모음·두께", en: "Vowel / Body" },
+  "spectrum.zone.ring": { ko: "성악 링·선명도", en: "Ring / Presence" },
+  "spectrum.zone.air": { ko: "공기감·배음", en: "Air" },
   "spectrum.empty": {
-    ko: "입력 신호를 기다리는 중… (소리를 내보세요)",
-    en: "Waiting for input… (make a sound)",
+    ko: "마이크 입력 또는 재생 신호를 기다리는 중…",
+    en: "Waiting for mic input or playback signal…",
   },
 
+  // Waveform & Quick Save
   "waveform.empty": {
-    ko: "녹음하면 파형이 표시됩니다 · 클릭으로 재생 위치 선택",
-    en: "Record to see the waveform · click to set the playback point",
+    ko: "Space 키나 빨간 버튼으로 짧게 부르고 바로 들어보세요",
+    en: "Press Space or Record to sing a phrase and hear it right back",
   },
-  "waveform.seek.title": { ko: "클릭한 위치부터 재생", en: "Play from the clicked point" },
-
-  "pitch.empty": { ko: "소리를 내면 음정이 표시됩니다 ♪", en: "Make a sound to see pitch ♪" },
-  "pitch.cents": { ko: "센트", en: "cents" },
-
-  // Metrics
-  "metrics.empty": {
-    ko: "녹음하면 핵심 음향 지표(CPPS · HNR · 지터 · 쉬머)가 표시됩니다.",
-    en: "Record to see core metrics (CPPS · HNR · Jitter · Shimmer).",
+  "waveform.seek.title": {
+    ko: "클릭: 해당 위치부터 재생 · 드래그: A–B 구간 반복 선택",
+    en: "Click to seek · Drag to select an A–B loop region",
   },
-  "metrics.normal": { ko: "정상/참고", en: "Normal/ref" },
-  "status.good": { ko: "양호", en: "Good" },
-  "status.watch": { ko: "주의", en: "Watch" },
-  "status.poor": { ko: "개선 필요", en: "Needs work" },
-  "status.info": { ko: "정보", en: "Info" },
+  "waveform.clearRegion": { ko: "구간 해제", en: "Clear A–B" },
+  "waveform.scratchBadge": { ko: "임시 #{n}", en: "Scratch #{n}" },
+  "waveform.namePlaceholder": { ko: "남길 메모 / 이름 입력 (예: 믹스 G4 좋음)", en: "Name or note to keep (e.g. Mix G4 good)" },
+  "waveform.save": { ko: "보관 저장", en: "Save" },
+  "waveform.saveFav": { ko: "★ 즐겨찾기 저장", en: "★ Save Favorite" },
+  "waveform.saved": { ko: "보관됨", en: "Saved" },
+
+  // Pitch
+  "pitch.empty": { ko: "소리를 내거나 재생하면 음정이 표시됩니다", en: "Sing or play back to see live pitch" },
+  "pitch.cents": { ko: "센트", en: "¢" },
+  "pitch.inTune": { ko: "정확", en: "In tune" },
 
   // Scale practice
-  "scales.guide": { ko: "가이드 톤", en: "Guide tone" },
-  "scales.syllable": { ko: "음절", en: "Syllable" },
-  "scales.transpose.down": { ko: "반음 내림", en: "Down a semitone" },
-  "scales.transpose.up": { ko: "반음 올림", en: "Up a semitone" },
+  "scales.guide": { ko: "가이드 톤", en: "Guide" },
+  "scales.guideVol": { ko: "가이드 볼륨", en: "Guide vol" },
+  "scales.syllable": { ko: "발음", en: "Syllable" },
+  "scales.transpose.down": { ko: "반음 내림 ([)", en: "Down a semitone ([)" },
+  "scales.transpose.up": { ko: "반음 올림 (])", en: "Up a semitone (])" },
   "scales.glide": { ko: "글라이드 ↗↘", en: "Glide ↗↘" },
 
-  // Session bar
-  "history.baselineHint": { ko: "★=비교 기준", en: "★=baseline" },
-  "history.empty": {
-    ko: "녹음하면 자동으로 여기에 저장됩니다.",
-    en: "Recordings are saved here automatically.",
+  // Takes & Library
+  "library.scratchTitle": { ko: "방금 부른 임시 테이크 (비교 듣기)", en: "Recent Scratch Takes (Quick Compare)" },
+  "library.scratchHint": { ko: "자동 저장 안 됨", en: "Not saved to disk" },
+  "library.scratchEmpty": {
+    ko: "연습 녹음은 디스크를 어지럽히지 않고 여기에 최근 6개만 임시 유지됩니다.",
+    en: "Practice takes stay here in memory (up to 6) without cluttering your disk.",
   },
-  "history.untitled": { ko: "무제", en: "Untitled" },
-  "history.play": { ko: "재생", en: "Play" },
-  "history.baseline": { ko: "비교 기준 설정", en: "Set as baseline" },
-  "history.delete": { ko: "삭제", en: "Delete" },
+  "library.latest": { ko: "방금", en: "Latest" },
+  "library.prev": { ko: "직전", en: "Prev" },
+  "library.savedTitle": { ko: "보관함", en: "Saved Library" },
+  "library.tabAll": { ko: "전체", en: "All" },
+  "library.tabFav": { ko: "★ 즐겨찾기", en: "★ Favorites" },
+  "library.cleanUntitled": { ko: "무제 정리", en: "Clean untitled" },
+  "library.cleanConfirm": { ko: "정말 지울까요?", en: "Confirm?" },
+  "library.cleanTitle": {
+    ko: "즐겨찾기(★)나 이름이 없는 예전 '무제' 기록만 한 번에 정리합니다.",
+    en: "Remove all unstarred 'Untitled' takes while keeping ★ favorites and named takes.",
+  },
+  "library.emptyAll": {
+    ko: "보관된 테이크가 없습니다. 마음에 드는 발성이 나왔을 때 [보관 저장]이나 ★ 버튼을 눌러 남겨두세요.",
+    en: "No saved takes yet. Click [Save] or ★ on a take worth keeping.",
+  },
+  "library.emptyFav": {
+    ko: "★ 별표한 즐겨찾기 테이크가 아직 없습니다.",
+    en: "No ★ favorited takes yet.",
+  },
+  "library.untitled": { ko: "이름 없는 테이크 (클릭해 이름 입력)", en: "Untitled take (click to rename)" },
+  "library.renamePlaceholder": { ko: "테이크 이름 입력 후 Enter", en: "Type a name and press Enter" },
+  "library.rename": { ko: "이름 수정", en: "Rename" },
+  "library.favToggle": { ko: "즐겨찾기 토글", en: "Toggle favorite" },
+  "library.play": { ko: "재생", en: "Play" },
+  "library.delete": { ko: "삭제", en: "Delete" },
 
   // Status line
   "st.idle": {
-    ko: "오디오 인터페이스를 선택하고 녹음을 시작하세요.",
-    en: "Pick an audio interface and start recording.",
+    ko: "준비됨 — Space 키로 짧게 녹음하고 바로 들어보세요.",
+    en: "Ready — press Space to record a short phrase and hear it back.",
   },
   "st.ready": {
-    ko: "준비됨 — 오디오 인터페이스를 선택하고 녹음을 시작하세요.",
-    en: "Ready — pick an audio interface and start recording.",
+    ko: "준비됨 — Space 녹음/정지 · Enter 재생 · 파형 드래그로 구간 반복",
+    en: "Ready — Space Rec/Stop · Enter Play · Drag waveform for A–B loop",
   },
-  "st.recording": { ko: "● 녹음 중입니다. 발성하세요.", en: "● Recording. Sing/speak now." },
-  "st.analyzing": { ko: "녹음 완료 ({s}s). 분석 중…", en: "Recorded ({s}s). Analyzing…" },
-  "st.loop": {
-    ko: "녹음 완료 ({s}s). 🔁 반복 재생 중 — ■ 로 멈춤",
-    en: "Recorded ({s}s). 🔁 Looping — ■ to stop",
+  "st.recording": { ko: "● 녹음 중… 발성 후 Space를 누르면 바로 재생됩니다.", en: "● Recording… press Space when done to hear it back." },
+  "st.recordedPlay": {
+    ko: "녹음 완료 ({s}s) — 재생 중 · 다시 부르려면 바로 Space",
+    en: "Recorded ({s}s) — playing back · press Space anytime for next rep",
   },
-  "st.done": {
-    ko: "녹음 완료 ({s}s). 파형을 클릭하거나 ▶로 재생하세요.",
-    en: "Recorded ({s}s). Click the waveform or ▶ to play.",
+  "st.recordedIdle": {
+    ko: "녹음 완료 ({s}s) — Enter 또는 파형 클릭으로 재생하세요.",
+    en: "Recorded ({s}s) — press Enter or click the waveform to play.",
   },
+  "st.saved": { ko: "보관함에 저장했습니다.", en: "Saved to library." },
+  "st.cleaned": { ko: "이름 없는 무제 기록 {n}개를 정리했습니다.", en: "Cleaned up {n} untitled takes." },
   "st.demo": {
-    ko: "데모 모드 — 목 데이터 (백엔드 미연결)",
-    en: "Demo mode — mock data (backend not connected)",
+    ko: "데모 모드 — 목 데이터로 동작 중",
+    en: "Demo mode — running on mock data",
   },
-  "st.seed": { ko: "녹음 완료 ({s}s) — 실 분석 데이터", en: "Recorded ({s}s) — real analysis data" },
+  "st.seed": { ko: "녹음 완료 ({s}s)", en: "Recorded ({s}s)" },
   "st.loaded": {
-    ko: "기록 불러옴 — 파형을 클릭하거나 ▶로 재생하세요.",
-    en: "Loaded a take — click the waveform or ▶ to play.",
+    ko: "테이크 불러옴 — Enter 또는 파형 클릭으로 들어보세요.",
+    en: "Take loaded — press Enter or click the waveform to listen.",
   },
-  "st.playingLoop": { ko: "🔁 반복 재생 중 — ■ 로 멈춤", en: "🔁 Looping — ■ to stop" },
-  "st.playing": { ko: "재생 중…", en: "Playing…" },
 };
 
 interface Ctx {
@@ -166,7 +220,7 @@ interface Ctx {
 }
 
 const I18nContext = createContext<Ctx>({
-  lang: "en",
+  lang: "ko",
   setLang: () => {},
   t: (k) => k,
   onboarded: true,

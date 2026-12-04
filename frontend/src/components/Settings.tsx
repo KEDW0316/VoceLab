@@ -1,5 +1,5 @@
 import { type ReactNode } from "react";
-import { Mic, RefreshCw, Volume2 } from "lucide-react";
+import { Keyboard, Mic, RefreshCw, Volume2 } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 import type { DevicesState } from "@/lib/useDevices";
 import { Modal } from "@/components/ui/modal";
@@ -31,7 +31,6 @@ export function Settings({ open, onClose, devices }: Props) {
   return (
     <Modal open={open} onClose={onClose} title={t("settings.title")}>
       <div className="space-y-4">
-        {/* 언어 */}
         <Field label={t("settings.language")}>
           <div className="flex overflow-hidden rounded-md border border-border">
             {(["ko", "en"] as const).map((l) => (
@@ -48,7 +47,6 @@ export function Settings({ open, onClose, devices }: Props) {
           </div>
         </Field>
 
-        {/* 입력 장치 */}
         <Field label={t("settings.input")} icon={<Mic className="h-3.5 w-3.5" />}>
           <Select value={inputIdx ?? ""} onChange={(e) => setInput(Number(e.target.value))}>
             {inputs.map((d) => (
@@ -59,7 +57,6 @@ export function Settings({ open, onClose, devices }: Props) {
           </Select>
         </Field>
 
-        {/* 출력 장치 */}
         <Field label={t("settings.output")} icon={<Volume2 className="h-3.5 w-3.5" />}>
           <Select value={outputIdx ?? ""} onChange={(e) => setOutput(Number(e.target.value))}>
             {outputs.map((d) => (
@@ -69,6 +66,11 @@ export function Settings({ open, onClose, devices }: Props) {
             ))}
           </Select>
         </Field>
+
+        <div className="flex items-start gap-2 rounded-md bg-secondary/40 px-3 py-2 text-xs text-muted-foreground">
+          <Keyboard className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+          <span>{t("settings.shortcuts")}</span>
+        </div>
 
         <div className="flex items-center justify-between pt-1">
           <Button variant="outline" size="sm" onClick={refresh}>

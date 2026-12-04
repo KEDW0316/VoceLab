@@ -1,11 +1,8 @@
 """녹음·재생 엔진.
 
-버튼을 누르면 선택한 오디오 인터페이스에서 녹음을 시작하고, 정지하면 버퍼를
-반환한다. 방금 녹음한 것을 바로 재생할 수 있다. (요구사항 1·2)
-
-Qt에 비의존(순수 파이썬)하게 설계해 테스트·재사용이 쉽도록 한다. 실시간 입력
-레벨은 `current_level`로 폴링하고, 녹음 완료는 `last_recording`으로 가져간다.
-sounddevice는 지연 import 하여, 미설치 환경에서도 모듈 로드/단위 테스트가 가능하다.
+오디오 인터페이스에서 저지연으로 녹음하고, 멈추는 즉시 재생·구간 반복(A–B)·실시간 볼륨 조절·
+자동 음량 보정(Auto-Level)을 수행한다. UI 프레임워크에 비의존(순수 파이썬)이며
+sounddevice는 지연 import 하여 하드웨어 없이 단위 테스트가 가능하다.
 """
 
 from __future__ import annotations
@@ -24,14 +21,20 @@ class AudioEngine:
 
         self._stream = None  # sd.InputStream (녹음 중일 때만)
         self._out_stream = None  # sd.OutputStream (재생 중일 때만)
-        self._monitor_stream = None  # sd.InputStream (상시 모니터: 스펙트럼용)
+        self._monitor_stream = None  # sd.InputStream (상시 모니터: 스펙트럼/피치용)
         self._frames: list[np.ndarray] = []
         self._lock = threading.Lock()
         self._level = 0.0
+        self._peak = 0.0
 
-        # 실시간 스펙트럼용 최근 모노 샘플 링버퍼
+        # 실시간 볼륨/게인 설정 (재생 중에도 콜백에서 즉시 반영)
+        self.playback_gain: float = 1.0  # 0.0 ~ 2.0 (최대 +6 dB)
+        self.guide_gain: float = 0.45  # 가이드 톤 기본 볼륨 (귀 보호를 위해 적당한 레벨로 시작)
+        self.auto_level: bool = False  # 작은 발성 녹음을 적정 레벨(-3 dBFS)로 자동 보정
+
+        # 실시간 8192 FFT 스펙트럼 & 저음 피치 안정화를 위한 최근 모노 샘플 링버퍼 (~370ms)
         self._recent = np.zeros(0, dtype="float32")
-        self._recent_max = 8192  # 저음 피치 안정화를 위해 ~186ms 보관
+        self._recent_max = 16384
 
         self.last_recording: np.ndarray | None = None
 
@@ -41,9 +44,18 @@ class AudioEngine:
         return self._stream is not None
 
     @property
+    def is_playing(self) -> bool:
+        return self._out_stream is not None
+
+    @property
     def current_level(self) -> float:
         """가장 최근 오디오 블록의 RMS(0.0~1.0). 레벨미터용."""
         return self._level
+
+    @property
+    def current_peak(self) -> float:
+        """가장 최근 오디오 블록의 피크 진폭(0.0~1.0). 클리핑 감지·dBFS 미터용."""
+        return self._peak
 
     def _push_recent(self, mono: np.ndarray) -> None:
         """최근 모노 샘플 링버퍼 갱신 (락 안에서 호출)."""
@@ -58,10 +70,6 @@ class AudioEngine:
 
     # ---- 상시 모니터 (녹음 안 할 때도 스펙트럼이 흐르도록) -------------------
     def start_monitor(self, device: int | None = None) -> None:
-        """입력을 계속 듣고 최근 버퍼만 갱신하는 경량 모니터 스트림.
-
-        녹음 중에는 녹음 스트림이 최근 버퍼를 채우므로 불필요(이미 흐름).
-        """
         if self.is_recording or self._monitor_stream is not None:
             return
         import sounddevice as sd
@@ -71,6 +79,7 @@ class AudioEngine:
             with self._lock:
                 self._push_recent(mono)
             self._level = float(np.sqrt(np.mean(np.square(indata))))
+            self._peak = float(np.max(np.abs(indata))) if indata.size else 0.0
 
         self._monitor_stream = sd.InputStream(
             samplerate=self.samplerate, channels=1, device=device, callback=callback
@@ -85,37 +94,34 @@ class AudioEngine:
             except Exception:  # noqa: BLE001
                 pass
             self._monitor_stream = None
+        if not self.is_recording:
+            self._level = 0.0
+            self._peak = 0.0
 
     # ---- 녹음 ---------------------------------------------------------------
     def start_recording(
         self, device: int | None = None, channels: int | None = None
     ) -> None:
-        """선택한 입력 장치에서 녹음을 시작한다.
-
-        device: 입력 장치 인덱스(None이면 시스템 기본 입력).
-        """
         if self.is_recording:
             raise RuntimeError("이미 녹음 중입니다.")
 
         import sounddevice as sd
 
-        self.stop_playback()  # 재생(특히 loop) 중이면 멈추고 녹음 시작
-        self.stop_monitor()  # 모니터 입력이 장치를 점유 중이면 해제
+        self.stop_playback()
+        self.stop_monitor()
         ch = channels or self.channels
         self._frames = []
         self._recent = np.zeros(0, dtype="float32")
         self._level = 0.0
+        self._peak = 0.0
 
         def callback(indata, frames, time_info, status):  # noqa: ANN001
-            # PortAudio 오디오 스레드에서 호출됨. 락으로 버퍼만 안전하게 적재.
-            if status:
-                # 언더런/오버런 등은 무시하되 추후 로깅 가능
-                pass
             mono = indata[:, 0] if indata.ndim == 2 else indata
             with self._lock:
                 self._frames.append(indata.copy())
                 self._push_recent(mono)
             self._level = float(np.sqrt(np.mean(np.square(indata))))
+            self._peak = float(np.max(np.abs(indata))) if indata.size else 0.0
 
         self._stream = sd.InputStream(
             samplerate=self.samplerate,
@@ -126,7 +132,6 @@ class AudioEngine:
         self._stream.start()
 
     def stop_recording(self) -> np.ndarray:
-        """녹음을 정지하고 (frames, channels) float32 배열을 반환한다."""
         if not self.is_recording:
             raise RuntimeError("녹음 중이 아닙니다.")
 
@@ -135,6 +140,7 @@ class AudioEngine:
         stream.stop()
         stream.close()
         self._level = 0.0
+        self._peak = 0.0
 
         with self._lock:
             data = (
@@ -150,20 +156,27 @@ class AudioEngine:
     # ---- 재생 ---------------------------------------------------------------
     @staticmethod
     def _fill_block(
-        data: np.ndarray, start: int, frames: int, loop: bool
+        data: np.ndarray,
+        start: int,
+        frames: int,
+        loop: bool,
+        loop_start: int = 0,
     ) -> tuple[np.ndarray, int, int, bool]:
         """재생 콜백용 블록 채우기. (block, next_pos, filled, stop)를 반환.
 
-        loop면 끝에서 처음으로 되감고, 아니면 데이터 소진 시 stop=True.
+        loop면 끝에서 loop_start로 되감고(구간 반복 지원), 아니면 데이터 소진 시 stop=True.
         """
         n = len(data)
         ch = data.shape[1]
         out = np.zeros((frames, ch), dtype="float32")
+        if n == 0:
+            return out, 0, 0, True
+        wrap_to = max(0, min(loop_start, n - 1))
         i, filled = start, 0
         while filled < frames:
             if i >= n:
                 if loop:
-                    i = 0
+                    i = wrap_to
                 else:
                     break
             take = min(frames - filled, n - i)
@@ -172,19 +185,25 @@ class AudioEngine:
             filled += take
         return out, i, filled, (filled < frames and not loop)
 
+    @staticmethod
+    def _norm_factor(pcm: np.ndarray, target_peak: float = 0.707, max_boost: float = 8.0) -> float:
+        """작은 발성 테이크를 -3 dBFS 근처로 올리되 무음/잡음 과증폭은 max_boost(+18 dB)로 제한."""
+        peak = float(np.max(np.abs(pcm))) if pcm.size else 0.0
+        if peak < 1e-4:
+            return 1.0
+        return float(min(max_boost, target_peak / peak))
+
     def play(
         self,
         data: np.ndarray | None = None,
         device: int | None = None,
         loop: bool = False,
         start_frame: int = 0,
+        end_frame: int | None = None,
+        *,
+        is_guide: bool = False,
     ) -> None:
-        """방금 녹음한(또는 주어진) 버퍼를 즉시 재생한다.
-
-        start_frame부터 재생 시작(DAW식 시킹). data가 None이면 가장 최근 녹음.
-        loop=True면 stop_playback() 전까지 반복(끝에서 처음으로 되감음).
-        재생 블록은 실시간 스펙트럼용 최근 버퍼에도 흘려보낸다.
-        """
+        """버퍼를 즉시 재생한다 (A–B 구간 시킹/반복 및 실시간 볼륨 지원)."""
         import sounddevice as sd
 
         buf = self.last_recording if data is None else data
@@ -195,14 +214,36 @@ class AudioEngine:
         pcm = np.asarray(buf, dtype="float32")
         if pcm.ndim == 1:
             pcm = pcm.reshape(-1, 1)
-        start = int(max(0, min(start_frame, len(pcm) - 1)))
+
+        total = len(pcm)
+        start = int(max(0, min(start_frame, total - 1)))
+        if end_frame is not None and end_frame > start:
+            stop_at = int(min(total, end_frame))
+            region_pcm = pcm[:stop_at]
+            loop_origin = start
+        else:
+            region_pcm = pcm
+            loop_origin = 0
+
+        norm = (
+            self._norm_factor(region_pcm[start:])
+            if (not is_guide and self.auto_level)
+            else 1.0
+        )
         pos = {"i": start}
 
         def callback(outdata, frames, time_info, status):  # noqa: ANN001
-            block, pos["i"], filled, stop = self._fill_block(pcm, pos["i"], frames, loop)
-            outdata[:] = block
+            raw_block, pos["i"], filled, stop = self._fill_block(
+                region_pcm, pos["i"], frames, loop, loop_start=loop_origin
+            )
+            gain = (self.guide_gain if is_guide else self.playback_gain) * norm
+            if gain == 1.0:
+                outdata[:] = raw_block
+            else:
+                np.clip(raw_block * gain, -1.0, 1.0, out=outdata)
             with self._lock:
-                self._push_recent(block[:filled, 0])
+                # 스펙트럼/피치는 스피커 볼륨 노브와 무관하게 원 신호 기준으로 일관되게 표시
+                self._push_recent(raw_block[:filled, 0])
             if stop:
                 raise sd.CallbackStop
 
@@ -232,7 +273,6 @@ class AudioEngine:
 
     # ---- 저장 ---------------------------------------------------------------
     def save(self, path: str, data: np.ndarray | None = None) -> None:
-        """녹음을 WAV/FLAC 등으로 저장한다 (확장자로 포맷 결정)."""
         import soundfile as sf
 
         buf = self.last_recording if data is None else data

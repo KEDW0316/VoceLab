@@ -21,21 +21,33 @@ export interface Metric {
   category: string;
   status: "good" | "watch" | "poor" | "info";
   note: string;
-  better: "high" | "low" | null; // 전/후 비교 델타 색칠 방향
+  better: "high" | "low" | null;
   reference: Reference | null;
 }
 
 export interface AnalysisResult {
   duration: number;
-  waveform: number[]; // 다운샘플된 모노 (-1..1)
+  waveform: number[];
+  peak_db?: number;
   metrics: Metric[];
   session_id?: string | null;
+  scratch_id?: string | null;
+}
+
+export interface ScratchTake {
+  id: string;
+  num: number;
+  created_at: string;
+  duration: number;
+  peak_db: number;
+  saved_id: string | null;
 }
 
 export interface SessionSummary {
   id: string;
   created_at: string;
   label: string;
+  favorite?: boolean;
   duration: number;
   cpps: number | null;
   cpps_status: Metric["status"];
@@ -50,25 +62,46 @@ export interface Scale {
   glide: boolean;
 }
 
+export interface MeterState {
+  rms: number;
+  peak: number;
+  playing: boolean;
+}
+
+export interface VolumeState {
+  playback: number;
+  guide: number;
+  auto_level: boolean;
+}
+
 export interface PyApi {
   list_devices(): Promise<{ inputs: Device[]; outputs: Device[] }>;
   set_output_device(index: number | null): Promise<void>;
+  set_volume(playback: number, guide?: number | null, autoLevel?: boolean | null): Promise<VolumeState>;
   start_recording(inputIndex: number | null): Promise<void>;
-  stop_recording(): Promise<AnalysisResult>; // 빠른 반환(길이·파형). 지표 X
-  analyze_current(): Promise<AnalysisResult>; // 무거운 분석 + 세션 저장(백그라운드)
+  stop_recording(): Promise<AnalysisResult>;
+  analyze_current(autosave?: boolean): Promise<AnalysisResult>;
   get_level(): Promise<number>;
+  get_meter(): Promise<MeterState>;
   get_spectrum(): Promise<{ freqs: number[]; db: number[] }>;
   get_pitch(): Promise<{ hz: number | null; note?: string; octave?: number; cents?: number }>;
   start_monitor(inputIndex: number | null): Promise<void>;
   stop_monitor(): Promise<void>;
-  play(loop: boolean, start?: number): Promise<void>;
+  play(loop: boolean, start?: number, end?: number | null, speed?: number): Promise<void>;
+  play_scratch(scratchId: string, loop: boolean, start?: number, end?: number | null, speed?: number): Promise<void>;
+  play_session(id: string, loop: boolean, start?: number, end?: number | null, speed?: number): Promise<void>;
   stop_playback(): Promise<void>;
   list_scales(): Promise<Scale[]>;
   solfege_for(scaleKey: string, tonic: string): Promise<string>;
   play_guide_tone(scaleKey: string, tonic: string): Promise<void>;
+  list_scratch(): Promise<ScratchTake[]>;
+  load_scratch(scratchId: string): Promise<AnalysisResult | null>;
+  delete_scratch(scratchId: string): Promise<boolean>;
+  save_take(label?: string, favorite?: boolean, scratchId?: string | null): Promise<SessionSummary | null>;
   list_sessions(): Promise<SessionSummary[]>;
   get_session(id: string): Promise<AnalysisResult | null>;
   delete_session(id: string): Promise<boolean>;
   label_session(id: string, label: string): Promise<boolean>;
-  play_session(id: string, loop: boolean, start?: number): Promise<void>;
+  toggle_favorite(id: string): Promise<SessionSummary | null>;
+  clear_unstarred_sessions(keepLabeled?: boolean): Promise<number>;
 }

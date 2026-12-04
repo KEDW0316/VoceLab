@@ -1,8 +1,7 @@
 import type { Lang } from "./i18n";
 
-// 스케일 영어 이름/설명/음절 (백엔드는 한국어 데이터를 줌 → EN은 여기서 덮어씀)
 export const SCALE_EN: Record<string, { name: string; desc: string; syllable: string }> = {
-  five_tone: { name: "5-tone scale", desc: "Do-Re-Mi-Fa-Sol-Fa-Mi-Re-Do. The most basic pitch warm-up; move up by semitones.", syllable: "ma" },
+  five_tone: { name: "5-tone scale", desc: "Do-Re-Mi-Fa-Sol-Fa-Mi-Re-Do. Basic pitch warm-up; move up by semitones.", syllable: "ma" },
   major_octave: { name: "Major scale (octave)", desc: "A full octave up and down for even, connected tone.", syllable: "ah" },
   major_triad: { name: "Arpeggio (triad)", desc: "Do-Mi-Sol-Do-Sol-Mi-Do. Harmonic pitch sense and range.", syllable: "mo" },
   arpeggio_top_hold: { name: "Arpeggio (hold top note)", desc: "Holds the octave top note ×3 for high-note support and consistency.", syllable: "mo" },
@@ -17,17 +16,18 @@ export const SCALE_EN: Record<string, { name: string; desc: string; syllable: st
   perfect_fifth: { name: "Perfect 5th (Do-Sol-Do)", desc: "Steady pitch and a sense of support.", syllable: "ah" },
   chromatic5: { name: "Chromatic (semitones)", desc: "Five notes by semitone, up and down. Fine pitch control.", syllable: "ne" },
   lip_trill: { name: "Lip trill (5-tone)", desc: "5-tone on a lip trill (brr). SOVT semi-occluded warm-up.", syllable: "lip trill (brr)" },
-  sustained_vowel: { name: "Sustained vowel (long tone)", desc: "Hold one note. Best for CPPS/jitter/shimmer/HNR; breath support.", syllable: "ah" },
+  sustained_vowel: { name: "Sustained vowel (long tone)", desc: "Hold one note steadily to check tone balance, breath, and resonance.", syllable: "ah" },
   siren: { name: "Siren (glide)", desc: "Glide an octave up and down without breaks. Smoothly connects the range.", syllable: "ng" },
 };
 
-// 핵심 지표 영어 라벨/설명/정상범위
 export const METRIC_EN: Record<string, { label: string; desc: string; normal: string }> = {
-  cpps: { label: "CPPS", desc: "Cepstral Peak Prominence — higher = clearer, more stable voice.", normal: "≥ 4 dB" },
+  cpps: { label: "CPPS", desc: "Cepstral Peak Prominence — higher = clearer, more periodic voice.", normal: "≥ 4 dB" },
   hnr: { label: "HNR", desc: "Harmonics-to-noise ratio — higher = cleaner (less breathy).", normal: "≥ 20 dB" },
   jitter: { label: "Jitter", desc: "Cycle-to-cycle frequency perturbation — lower = steadier pitch.", normal: "< 1%" },
   shimmer: { label: "Shimmer", desc: "Cycle-to-cycle amplitude perturbation — lower = steadier loudness.", normal: "< 3.8%" },
 };
+
+const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
 const KO_NOTE: Record<string, string> = {
   C: "도", "C#": "도#", D: "레", "D#": "레#", E: "미", F: "파",
@@ -43,7 +43,28 @@ export function pitchDisplay(note: string, octave: number, lang: Lang): { oct: s
   return { oct: String(octave), name: note };
 }
 
-// 솔페지 토큰 변환 (도 레 미 → Do Re Mi). ˙(옥타브 위)는 ' 로.
+// 토닉 표기 보조 (예: C4 → 한국어일 때 "C4 · 2옥 도")
+export function tonicDisplay(tonic: string, lang: Lang): string {
+  if (lang !== "ko") return tonic;
+  const m = tonic.match(/^([A-G]#?)(-?\d+)$/);
+  if (!m) return tonic;
+  const [, note, octStr] = m;
+  const koOct = Number(octStr) - 2;
+  return `${tonic} (${koOct}옥 ${KO_NOTE[note] ?? note})`;
+}
+
+// 임의 주파수(Hz) → 가장 가까운 음이름 표기 (스펙트럼 크로스헤어용)
+export function freqToNoteLabel(hz: number, lang: Lang): string {
+  if (!(hz > 20)) return "";
+  const midi = Math.round(69 + 12 * Math.log2(hz / 440));
+  const note = NOTE_NAMES[((midi % 12) + 12) % 12];
+  const octave = Math.floor(midi / 12) - 1;
+  if (lang === "ko") {
+    return `${octave - 2}옥 ${KO_NOTE[note] ?? note} (${note}${octave})`;
+  }
+  return `${note}${octave}`;
+}
+
 export function solfegeTokens(solfege: string, lang: Lang): string[] {
   const toks = solfege.split(" ").filter(Boolean);
   if (lang === "ko") return toks;

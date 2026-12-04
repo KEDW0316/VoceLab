@@ -122,3 +122,16 @@ def test_representative_window_picks_loud_segment():
     assert seg.size == 8 * SR
     # 대표구간 RMS가 전체 RMS보다 확실히 큼(조용한 부분 회피)
     assert np.sqrt(np.mean(seg**2)) > np.sqrt(np.mean(sig**2))
+
+
+def test_time_stretch_preserves_pitch():
+    from vocelab.dsp import time_stretch
+
+    t = np.arange(int(SR * 0.6)) / SR
+    sig = (0.5 * np.sin(2 * np.pi * 220.0 * t)).astype("float32")
+    slow = time_stretch(sig, 0.5, samplerate=SR)
+    # 0.5배속이면 길이는 약 2배가 되고 기본주파수(220Hz)는 그대로 유지되어야 함
+    assert abs(len(slow) - len(sig) * 2) < SR * 0.05
+    f0 = detect_pitch(slow[int(SR * 0.2) : int(SR * 0.8)], SR)
+    assert f0 is not None and abs(f0 - 220.0) < 5.0
+

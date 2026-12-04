@@ -4,9 +4,9 @@
 
 # VoceLab
 
-**Record your voice, hear it back the instant you stop, and see what your voice is actually doing.**
+**Record a short phrase, hear yourself back the instant you stop, and refine your voice with your own ears.**
 
-A desktop vocal‑training studio. Capture from your audio interface like a DAW, play the take back immediately for feedback, and read Praat‑grade acoustic metrics — all offline, nothing leaves your machine.
+A desktop vocal‑practice studio built around immediate self‑feedback. Capture from your audio interface like a DAW, listen back right away with volume, speed, and A–B loop controls, inspect a studio‑grade RTA spectrum, and save only the takes worth keeping — 100% local.
 
 [**English**](README.md) · [한국어](README.ko.md)
 
@@ -23,49 +23,31 @@ A desktop vocal‑training studio. Capture from your audio interface like a DAW,
 
 ## Why VoceLab — the core loop
 
-Singers don't improve from charts. They improve from **hearing themselves** and reacting. So VoceLab is built around one tight loop, and everything else exists to serve it:
+Numbers don't sing — **ears do**. No single metric can capture what makes a voice feel free, resonant, or musical. Singers improve by singing a short phrase, **hearing what actually came out**, comparing it with how it felt inside, and trying again immediately:
 
 > ### 🎙 Record → ▶️ Hear it back instantly → 👂 Notice → 🎚 Adjust → 🔁 Again
 
-Hit record, sing or speak, hit stop — and **the take plays back the moment you stop**, optionally on a loop. The feedback lands while the muscle memory is still warm, the way a good vocal coach makes you sing a phrase right back. Then the objective metrics confirm what your ears just caught, so "that felt breathy" becomes a number you can watch trend over sessions.
-
-That immediate **record‑then‑listen** moment is the whole point of the app — not an afterthought.
+Hit `Space` to record, sing a phrase or scale, hit `Space` to stop — and **the take plays back right away**. Practice dozens of throwaway reps without cluttering your disk; compare your latest rep against the previous scratch take in one click; drag across the waveform to loop a tricky passaggio; slow playback down (`0.75×` / `0.5×`) while preserving pitch; and **save or ★ favorite only the takes you actually want to keep**.
 
 ## Features
 
-- 🎙 **Record & instant playback** — stop recording and the take plays right back; click anywhere on the waveform to replay from that point, or loop it for drilling.
-- 🔁 **Feedback loop mode** — the take auto‑repeats the instant you stop, so you can compare your memory of it against what actually came out.
-- 🎵 **Live pitch** — note + octave and cents, in either Korean vocal octave (`3옥 도`) or scientific notation (`C4`), for live input, playback, and monitoring.
-- 📊 **Live spectrum** — a DAW‑style EQ bar analyzer with freeze.
-- 🔬 **Acoustic metrics** — CPPS · HNR · Jitter · Shimmer from the Praat engine, color‑graded good / watch / needs‑work.
-- 🎹 **Scale practice** — 17 warm‑up scales with guide tones and key transposition.
-- 📈 **History & before/after** — every take is saved locally; set any take as a baseline to see the delta.
-- 🌐 **Korean / English** — pick your language on first launch, switch anytime in Settings.
-- 🔒 **Fully local** — recordings and history stay on your disk. No account, no upload.
-
-## What the metrics mean
-
-These four are research‑backed measures of voice quality, computed with the same Praat engine clinicians use:
-
-| Metric | What it measures | Better when |
-| --- | --- | --- |
-| **CPPS** | Cepstral Peak Prominence — overall clarity & periodicity of the voice (the most robust single quality measure) | **higher** (≥ ~4 dB) |
-| **HNR** | Harmonics‑to‑noise ratio — how clean vs. breathy the tone is | **higher** (≥ ~20 dB) |
-| **Jitter** | cycle‑to‑cycle frequency perturbation — pitch steadiness | **lower** (< ~1%) |
-| **Shimmer** | cycle‑to‑cycle amplitude perturbation — loudness steadiness | **lower** (< ~3.8%) |
-
-Sources and thresholds: [`docs/REFERENCES.md`](./docs/REFERENCES.md).
+- 🎙 **Instant Record → Listen loop** — stop recording and hear your take immediately (once or on continuous loop). Press `Space` anytime to jump straight into the next rep.
+- 🎚 **Full audio & volume control** — live playback volume (`0–200%`), optional auto‑leveling for quiet vocal exercises, pitch‑preserving slow playback (`1.0×` / `0.75×` / `0.5×`), and independent guide‑tone volume.
+- ✂️ **Waveform A–B region loop & seek** — click anywhere to seek, or drag across a phrase on the waveform to loop just that section.
+- 🧪 **Scratch takes vs. Saved library** — practice freely without filling your disk with unnamed files. Recent scratch takes stay in memory for quick A/B comparison; save, inline‑rename, and ★ favorite only the takes worth keeping.
+- 📈 **Studio RTA spectrum analyzer** — high‑resolution continuous harmonic & formant curve with Peak Hold, spectral tilt (`Flat` / `+3` / `+4.5 dB/oct`), and interactive frequency + note crosshair (`Hz · Note · dB`).
+- 🎵 **Live pitch tuner** — note + octave and cents in Korean vocal notation (`2옥 라`) or scientific notation (`A4`), active during live input, monitoring, and playback.
+- 🎹 **Scale practice** — 17 vocal warm‑up scales with adjustable guide‑tone volume and quick semitone transposition (`[` / `]`).
+- 🌐 **Korean / English & 100% local** — switch language anytime; audio never leaves your machine.
 
 ## Download
 
-Grab the latest installer from the [**Releases**](https://github.com/kedw0316/vocelab/releases/latest) page:
+Grab the latest installer from [**Releases**](https://github.com/kedw0316/vocelab/releases/latest):
 
-- **Windows** — `VoceLab-Setup.exe` → run it to install.
+- **Windows** — `VoceLab-Setup.exe` → run to install.
 - **macOS** — `VoceLab.dmg` → open and drag VoceLab into Applications.
 
-> macOS builds are unsigned, so the first launch may be blocked. Right‑click the app → **Open** to run it once; after that it opens normally.
-
-<div align="center"><img src="docs/img/welcome.png" alt="First‑run language setup" width="360" /></div>
+> macOS builds are unsigned, so the first launch may be blocked. Right‑click the app → **Open** once; after that it opens normally.
 
 ## Run from source
 
@@ -92,15 +74,15 @@ pip install pytest && PYTHONPATH=src pytest
 
 ## Architecture
 
-- **Backend (Python)** — audio I/O (`sounddevice` / PortAudio), acoustic analysis (`praat-parselmouth`), signal processing (`scipy` / `numpy`). UI‑agnostic, so the engine is unit‑testable on its own.
-- **Frontend (web)** — React + TypeScript + Tailwind, hosted in a native window by `pywebview`; it talks to the backend over `window.pywebview.api`.
+- **Backend (Python)** — audio I/O (`sounddevice` / PortAudio), signal processing & time‑stretch (`numpy` / `scipy`), pitch & optional acoustic analysis (`praat-parselmouth`). Strictly UI‑agnostic and unit‑testable without hardware.
+- **Frontend (Web)** — React + TypeScript + Tailwind inside a native `pywebview` shell (`window.pywebview.api`).
 
 ```
-src/vocelab/   # Python: audio / analysis / dsp / scales / synth / sessions / webapp
+src/vocelab/   # Python: audio / dsp / scales / synth / sessions / analysis / webapp
 frontend/      # React web UI (Vite) with KO/EN i18n
 packaging/     # PyInstaller (.spec) + Inno Setup (.iss) installer
 site/          # Landing page (GitHub Pages)
-docs/          # Metric sources & vocal-exercise references
+docs/          # Vocal-exercise & acoustic references
 ```
 
 ## Releases
@@ -108,25 +90,14 @@ docs/          # Metric sources & vocal-exercise references
 Pushing a `v*` tag builds the Windows installer and the macOS DMG via GitHub Actions and attaches them to a GitHub Release:
 
 ```bash
-git tag v0.1.0 && git push origin v0.1.0
+git tag v0.2.0 && git push origin v0.2.0
 ```
 
-Details and signing notes: [`packaging/README.md`](./packaging/README.md).
-
-## Roadmap
-
-- [ ] Voice Range Profile (VRP) accumulation across sessions
-- [ ] Singer's Formant / SPR and vibrato readouts in the lean UI
-- [ ] Composite score (AVQI‑style) to track one number over time
-- [ ] Signed / notarized macOS build
-
-## Note
-
-VoceLab is **not a medical or diagnostic device**. If a voice problem persists, please see a specialist (ENT / speech‑language pathologist).
+Details: [`packaging/README.md`](./packaging/README.md).
 
 ## Support
 
-If VoceLab helps your practice, you can [**buy me a coffee on Ko‑fi ☕**](https://ko-fi.com/pongtuna). Totally optional — it keeps the project moving.
+If VoceLab helps your practice, you can [**buy me a coffee on Ko‑fi ☕**](https://ko-fi.com/pongtuna).
 
 ## License
 

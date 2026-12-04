@@ -1,246 +1,524 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AudioLines } from "lucide-react";
-import type { AnalysisResult, SessionSummary } from "@/lib/types";
+import { AudioLines, Bookmark, Check, Star, X } from "lucide-react";
+import type { AnalysisResult, ScratchTake, SessionSummary } from "@/lib/types";
 import { api, whenBackendReady } from "@/lib/api";
 import { mockAnalysis } from "@/lib/mock";
 import { loadPref, savePref } from "@/lib/storage";
 import { useI18n } from "@/lib/i18n";
 import { useDevices } from "@/lib/useDevices";
-import { Panel } from "@/components/ui/panel";
 import { Header } from "@/components/Header";
 import { StatusBar } from "@/components/StatusBar";
 import { Settings } from "@/components/Settings";
 import { Welcome } from "@/components/Welcome";
 import { Waveform } from "@/components/Waveform";
 import { SpectrumPanel } from "@/components/SpectrumPanel";
-import { MetricsPanel } from "@/components/MetricsPanel";
 import { ScalePractice } from "@/components/ScalePractice";
 import { SessionBar } from "@/components/SessionBar";
 import { Transport } from "@/components/Transport";
 import { PitchView } from "@/components/PitchView";
 
-function toBaselineMap(r: AnalysisResult): Record<string, number | null> {
-  return Object.fromEntries(r.metrics.map((m) => [m.key, m.value]));
-}
-
-// 상태줄: 번역 키 + 보간 변수를 보관 → 언어 토글 시 자동으로 다시 번역됨
 type Status = { key: string; vars?: Record<string, string | number> };
 
 export default function App() {
   const { t, onboarded, completeOnboarding } = useI18n();
   const devices = useDevices();
+
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [recording, setRecording] = useState(false);
-  const [feedback, setFeedback] = useState(() => loadPref("feedback") === "1");
-  const [level, setLevel] = useState(0);
+  const [autoPlay, setAutoPlay] = useState(() => loadPref("autoPlay") !== "0");
+  const [loop, setLoop] = useState(() => loadPref("feedback") === "1");
+  const [volume, setVolume] = useState(() => {
+    const raw = loadPref("volume");
+    if (raw === null || raw === "") return 100;
+    const v = Number(raw);
+    return Number.isFinite(v) && v >= 0 && v <= 200 ? v : 100;
+  });
+  const [muted, setMuted] = useState(false);
+  const [guideVolume, setGuideVolume] = useState(() => {
+    const raw = loadPref("guideVolume");
+    if (raw === null || raw === "") return 45;
+    const v = Number(raw);
+    return Number.isFinite(v) && v >= 0 && v <= 120 ? v : 45;
+  });
+  const [autoLevel, setAutoLevel] = useState(() => loadPref("autoLevel") === "1");
+  const [speed, setSpeed] = useState<number>(1);
+
+  const [rms, setRms] = useState(0);
+  const [peak, setPeak] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [status, setStatus] = useState<Status>({ key: "st.idle" });
+
+  const [scratchTakes, setScratchTakes] = useState<ScratchTake[]>([]);
+  const [activeScratchId, setActiveScratchId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const [currentId, setCurrentId] = useState<string | null>(null);
-  const [baselineId, setBaselineId] = useState<string | null>(null);
-  const [baseline, setBaseline] = useState<Record<string, number | null> | null>(null);
+  const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
+  const [saveNameDraft, setSaveNameDraft] = useState("");
+
   const [playing, setPlaying] = useState(false);
-  const [playhead, setPlayhead] = useState(0); // 재생 시작 위치(초)
-  const levelTimer = useRef<number | null>(null);
+  const [playhead, setPlayhead] = useState(0);
+  const [regionEnd, setRegionEnd] = useState<number | null>(null);
+
   const elapsedTimer = useRef<number | null>(null);
   const playTimer = useRef<number | null>(null);
 
-  // 현재 표시 중인 오디오를 start(초)부터 재생. 녹음/세션 모두 currentId로 통일.
-  const playFrom = useCallback(
-    (sec: number) => {
-      const dur = result?.duration ?? 0;
-      setPlayhead(sec);
-      if (currentId) api.play_session(currentId, feedback, sec);
-      else api.play(feedback, sec);
-      setPlaying(true);
-      if (playTimer.current) window.clearTimeout(playTimer.current);
-      if (!feedback && dur > 0) {
-        playTimer.current = window.setTimeout(() => setPlaying(false), (dur - sec) * 1000 + 150);
-      }
-    },
-    [result, currentId, feedback]
-  );
-
-  const stopPlay = useCallback(() => {
-    api.stop_playback();
-    setPlaying(false);
-    if (playTimer.current) window.clearTimeout(playTimer.current);
+  const refreshLists = useCallback(async () => {
+    const [sc, ss] = await Promise.all([api.list_scratch(), api.list_sessions()]);
+    setScratchTakes(sc);
+    setSessions(ss);
   }, []);
 
-  const refreshSessions = useCallback(() => {
-    api.list_sessions().then(setSessions);
-  }, []);
-
-  // 피드백 모드 기억
+  // 볼륨 / 자동 음량 보정 동기화 & 저장
   useEffect(() => {
-    savePref("feedback", feedback ? "1" : "0");
-  }, [feedback]);
+    savePref("autoPlay", autoPlay ? "1" : "0");
+  }, [autoPlay]);
 
-  // 백엔드(pywebview) 준비를 기다린 뒤 한 번만 판단한다.
-  // 실제 백엔드면 빈 화면에서 시작(데모 데이터 X), 진짜 브라우저면 데모/시드 표시.
+  useEffect(() => {
+    savePref("feedback", loop ? "1" : "0");
+  }, [loop]);
+
+  useEffect(() => {
+    savePref("volume", String(volume));
+    savePref("guideVolume", String(guideVolume));
+    savePref("autoLevel", autoLevel ? "1" : "0");
+    whenBackendReady().then(() => {
+      api.set_volume((muted ? 0 : volume) / 100, guideVolume / 100, autoLevel);
+    });
+  }, [volume, muted, guideVolume, autoLevel]);
+
+  // 상시 입력 레벨 미터 폴링 (녹음 전 모니터 상태에서도 마이크 레벨 확인 가능)
+  useEffect(() => {
+    const timer = window.setInterval(async () => {
+      const m = await api.get_meter();
+      setRms(m.rms);
+      setPeak(m.peak);
+    }, 65);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // 초기 로드
   useEffect(() => {
     whenBackendReady().then((real) => {
-      refreshSessions();
+      api.set_volume((muted ? 0 : volume) / 100, guideVolume / 100, autoLevel);
+      refreshLists();
       if (real) {
         setStatus({ key: "st.ready" });
         return;
       }
       const seed = (window as unknown as { __VOCELAB_SEED__?: AnalysisResult }).__VOCELAB_SEED__;
       setResult(seed ?? mockAnalysis);
+      setActiveScratchId("scratch-2");
       setStatus(seed ? { key: "st.seed", vars: { s: seed.duration.toFixed(1) } } : { key: "st.demo" });
     });
-  }, [refreshSessions]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshLists]);
 
-  const pollLevel = useCallback(() => {
-    levelTimer.current = window.setInterval(async () => setLevel(await api.get_level()), 60);
-    const start = Date.now();
-    setElapsed(0);
-    elapsedTimer.current = window.setInterval(() => setElapsed((Date.now() - start) / 1000), 100);
+  const stopPlay = useCallback(() => {
+    api.stop_playback();
+    setPlaying(false);
+    if (playTimer.current) {
+      window.clearTimeout(playTimer.current);
+      playTimer.current = null;
+    }
   }, []);
 
-  const stopTimers = () => {
-    if (levelTimer.current) window.clearInterval(levelTimer.current);
-    if (elapsedTimer.current) window.clearInterval(elapsedTimer.current);
-    levelTimer.current = elapsedTimer.current = null;
-    setLevel(0);
+  const schedulePlayEnd = useCallback(
+    (startSec: number, endSec: number | null, totalDur: number, isLoop: boolean, spd: number) => {
+      if (playTimer.current) {
+        window.clearTimeout(playTimer.current);
+        playTimer.current = null;
+      }
+      const bound = endSec != null && endSec > startSec + 0.05 ? endSec : totalDur;
+      const playDur = Math.max(0, (bound - startSec) / spd);
+      if (!isLoop && playDur > 0) {
+        playTimer.current = window.setTimeout(() => setPlaying(false), playDur * 1000 + 140);
+      }
+    },
+    []
+  );
+
+  const playCurrent = useCallback(
+    (
+      startSec: number,
+      endSec: number | null = regionEnd,
+      overrideLoop: boolean = loop,
+      overrideSpeed: number = speed,
+      targetDuration?: number,
+      targetSessionId?: string | null,
+      targetScratchId?: string | null
+    ) => {
+      const dur = targetDuration ?? result?.duration ?? 0;
+      if (dur <= 0) return;
+      const sid = targetSessionId !== undefined ? targetSessionId : currentSessionId;
+      const scid = targetScratchId !== undefined ? targetScratchId : activeScratchId;
+
+      setPlayhead(startSec);
+      if (sid) {
+        api.play_session(sid, overrideLoop, startSec, endSec, overrideSpeed);
+      } else if (scid) {
+        api.play_scratch(scid, overrideLoop, startSec, endSec, overrideSpeed);
+      } else {
+        api.play(overrideLoop, startSec, endSec, overrideSpeed);
+      }
+      setPlaying(true);
+      schedulePlayEnd(startSec, endSec, dur, overrideLoop, overrideSpeed);
+    },
+    [result, regionEnd, loop, speed, currentSessionId, activeScratchId, schedulePlayEnd]
+  );
+
+  // 반복재생 또는 배속을 재생 도중에 바꾸면 즉시 새 설정으로 이어서 재생
+  const handleLoopChange = (nextLoop: boolean) => {
+    setLoop(nextLoop);
+    if (playing && result) {
+      playCurrent(playhead, regionEnd, nextLoop, speed);
+    }
+  };
+
+  const handleSpeedChange = (nextSpeed: number) => {
+    setSpeed(nextSpeed);
+    if (playing && result) {
+      playCurrent(playhead, regionEnd, loop, nextSpeed);
+    }
   };
 
   const onRecordToggle = useCallback(async () => {
     if (!recording) {
       stopPlay();
       setPlayhead(0);
+      setRegionEnd(null);
       await api.start_recording(devices.inputIdx);
       setRecording(true);
       setStatus({ key: "st.recording" });
-      pollLevel();
+      const t0 = Date.now();
+      setElapsed(0);
+      elapsedTimer.current = window.setInterval(() => setElapsed((Date.now() - t0) / 1000), 100);
     } else {
-      stopTimers();
+      if (elapsedTimer.current) {
+        window.clearInterval(elapsedTimer.current);
+        elapsedTimer.current = null;
+      }
       setRecording(false);
-      // 1) 정지 즉시 가벼운 결과(길이·파형) → 바로 재생 (분석을 기다리지 않음)
       const quick = await api.stop_recording();
       setResult(quick);
-      setCurrentId(null);
+      setCurrentSessionId(null);
+      setActiveScratchId(quick.scratch_id ?? null);
+      setSaveNameDraft("");
       setPlayhead(0);
-      if (feedback) {
-        api.play(true, 0); // 방금 녹음(last_recording) 즉시 반복재생
+      setRegionEnd(null);
+      refreshLists();
+
+      if (quick.duration > 0 && (autoPlay || loop)) {
+        api.play(loop, 0, null, speed);
         setPlaying(true);
+        schedulePlayEnd(0, null, quick.duration, loop, speed);
+        setStatus({ key: "st.recordedPlay", vars: { s: quick.duration.toFixed(1) } });
       } else {
         setPlaying(false);
+        setStatus({ key: "st.recordedIdle", vars: { s: quick.duration.toFixed(1) } });
       }
-      setStatus({ key: "st.analyzing", vars: { s: quick.duration.toFixed(1) } });
-      // 2) 무거운 분석/저장은 백그라운드 — 끝나면 지표·기록 채움
-      api.analyze_current().then((full) => {
-        setResult(full);
-        setCurrentId(full.session_id ?? null);
-        refreshSessions();
-        setStatus({
-          key: feedback ? "st.loop" : "st.done",
-          vars: { s: full.duration.toFixed(1) },
-        });
-      });
     }
-  }, [recording, devices.inputIdx, feedback, pollLevel, refreshSessions, stopPlay]);
+  }, [recording, devices.inputIdx, autoPlay, loop, speed, stopPlay, refreshLists, schedulePlayEnd]);
 
-  // 세션 핸들러
+  // 파형 클릭 시킹 & 드래그 구간 선택
+  const handleWaveformSeek = (sec: number) => {
+    setRegionEnd(null);
+    playCurrent(sec, null, loop, speed);
+  };
+
+  const handleWaveformRegion = (s0: number, s1: number | null) => {
+    setPlayhead(s0);
+    setRegionEnd(s1);
+    // 구간을 드래그하면 자동으로 구간 반복 재생 시작
+    if (s1 != null) {
+      if (!loop) setLoop(true);
+      playCurrent(s0, s1, true, speed);
+    }
+  };
+
+  const clearRegion = () => {
+    setRegionEnd(null);
+    setPlayhead(0);
+    if (playing) playCurrent(0, null, loop, speed);
+  };
+
+  // 임시 테이크 선택 & 즉시 재생 비교
+  const selectScratch = async (scratchId: string) => {
+    stopPlay();
+    const res = await api.load_scratch(scratchId);
+    if (!res) return;
+    setResult(res);
+    setActiveScratchId(scratchId);
+    setCurrentSessionId(res.session_id ?? null);
+    setSaveNameDraft("");
+    setPlayhead(0);
+    setRegionEnd(null);
+    playCurrent(0, null, loop, speed, res.duration, res.session_id ?? null, scratchId);
+  };
+
+  // 현재 또는 지정 임시 테이크를 보관함에 저장
+  const saveTakeToLibrary = async (favorite: boolean, scratchId?: string) => {
+    const targetScratch = scratchId ?? activeScratchId;
+    const label = scratchId ? "" : saveNameDraft.trim();
+    const saved = await api.save_take(label, favorite, targetScratch);
+    if (saved) {
+      if (!scratchId || scratchId === activeScratchId) {
+        setCurrentSessionId(saved.id);
+        setSaveNameDraft("");
+      }
+      await refreshLists();
+      setStatus({ key: "st.saved" });
+    }
+  };
+
+  // 보관함 핸들러
   const loadSession = async (id: string) => {
     const res = await api.get_session(id);
     if (res) {
       stopPlay();
       setResult(res);
-      setCurrentId(id);
+      setCurrentSessionId(id);
+      setActiveScratchId(null);
       setPlayhead(0);
+      setRegionEnd(null);
       setStatus({ key: "st.loaded" });
     }
   };
-  const deleteSession = async (id: string) => {
-    await api.delete_session(id);
-    if (baselineId === id) {
-      setBaselineId(null);
-      setBaseline(null);
-    }
-    refreshSessions();
-  };
-  const setBaselineSession = async (id: string) => {
-    if (baselineId === id) {
-      setBaselineId(null);
-      setBaseline(null);
-      return;
-    }
+
+  const playSession = async (id: string) => {
     const res = await api.get_session(id);
-    if (res) {
-      setBaselineId(id);
-      setBaseline(toBaselineMap(res));
-    }
+    if (!res) return;
+    setResult(res);
+    setCurrentSessionId(id);
+    setActiveScratchId(null);
+    setPlayhead(0);
+    setRegionEnd(null);
+    playCurrent(0, null, loop, speed, res.duration, id, null);
   };
 
-  // 스페이스바로 녹음 토글 (입력 포커스가 아닐 때)
+  const deleteSession = async (id: string) => {
+    if (currentSessionId === id) {
+      stopPlay();
+      setCurrentSessionId(null);
+    }
+    await api.delete_session(id);
+    refreshLists();
+  };
+
+  const renameSession = async (id: string, label: string) => {
+    await api.label_session(id, label);
+    refreshLists();
+  };
+
+  const toggleFavorite = async (id: string) => {
+    await api.toggle_favorite(id);
+    refreshLists();
+  };
+
+  const clearUntitled = async () => {
+    const n = await api.clear_unstarred_sessions(true);
+    if (currentSessionId) {
+      const stillExists = (await api.list_sessions()).some((s) => s.id === currentSessionId);
+      if (!stillExists) setCurrentSessionId(null);
+    }
+    await refreshLists();
+    setStatus({ key: "st.cleaned", vars: { n } });
+  };
+
+  // 전역 키보드 단축키 (Space: 녹음/정지, Enter: 재생/정지, L: 반복 토글, Esc: 정지)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
-      if (e.code === "Space" && tag !== "INPUT" && tag !== "SELECT" && tag !== "TEXTAREA") {
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (e.code === "Space") {
         e.preventDefault();
         onRecordToggle();
+      } else if (e.code === "Enter" && result && !recording) {
+        e.preventDefault();
+        if (playing) stopPlay();
+        else playCurrent(playhead);
+      } else if (e.code === "KeyL" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        handleLoopChange(!loop);
+      } else if (e.code === "Escape") {
+        if (playing) stopPlay();
+        else if (regionEnd != null) setRegionEnd(null);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onRecordToggle]);
+  });
+
+  const activeSavedSession = currentSessionId
+    ? sessions.find((s) => s.id === currentSessionId) ?? null
+    : null;
+  const activeScratch = activeScratchId
+    ? scratchTakes.find((s) => s.id === activeScratchId) ?? null
+    : null;
 
   return (
     <div className="flex h-screen flex-col">
       <Header onOpenSettings={() => setSettingsOpen(true)} />
 
-      {/* 2단: 좌(시각화) / 우(컨트롤·연습·기록) */}
-      <main className="vl-enter grid min-h-0 flex-1 grid-cols-[1fr_minmax(320px,360px)] gap-2 p-3">
-        {/* 좌측 — 파형(컴팩트) + 스펙트럼(세로로 길게) + 핵심 지표 */}
-        <div className="flex min-h-0 flex-col gap-2">
-          <Panel
-            title={t("panel.waveform")}
-            icon={<AudioLines className="h-3.5 w-3.5" />}
-            right={result ? `${result.duration.toFixed(1)}s` : undefined}
-            className="h-[84px] shrink-0"
-            bodyClassName="p-1.5"
-          >
-            <Waveform
-              data={result?.waveform ?? []}
-              duration={result?.duration ?? 0}
-              startSec={playhead}
-              playing={playing}
-              loop={feedback}
-              onSeek={playFrom}
-            />
-          </Panel>
+      {/* 2단 스튜디오 레이아웃: 좌(파형·프로 스펙트럼·음정 튜너) / 우(트랜스포트·스케일·테이크 보관함) */}
+      <main className="vl-enter grid min-h-0 flex-1 grid-cols-[1fr_minmax(340px,390px)] gap-2.5 p-3">
+        {/* 좌측 — 파형(구간반복 + 빠른 보관) · 프로 RTA 스펙트럼 · 실시간 음정 */}
+        <div className="flex min-h-0 flex-col gap-2.5">
+          {/* 파형 & 빠른 보관 헤더 */}
+          <div className="vl-card flex h-[146px] shrink-0 flex-col overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-1.5">
+              <div className="flex items-center gap-2">
+                <span className="vl-head">
+                  <AudioLines className="h-3.5 w-3.5 text-primary" />
+                  {t("panel.waveform")}
+                </span>
+
+                {activeScratch && !activeSavedSession && (
+                  <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                    {t("waveform.scratchBadge", { n: activeScratch.num })}
+                  </span>
+                )}
+
+                {result && result.duration > 0 && (
+                  <span className="num text-[11px] text-muted-foreground">
+                    {result.duration.toFixed(1)}s
+                    {result.peak_db != null && result.peak_db > -99
+                      ? ` · ${result.peak_db.toFixed(1)} dB`
+                      : ""}
+                  </span>
+                )}
+
+                {regionEnd != null && (
+                  <button
+                    onClick={clearRegion}
+                    className="num flex items-center gap-1 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/25"
+                  >
+                    A–B {playhead.toFixed(1)}s–{regionEnd.toFixed(1)}s
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+
+              {/* 우측: 현재 테이크 즉시 이름 지정 & 보관 저장 / 즐겨찾기 */}
+              {result && result.duration > 0 && (
+                activeSavedSession ? (
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <span className="flex items-center gap-1 text-[11px] text-primary">
+                      <Check className="h-3.5 w-3.5" />
+                      {activeSavedSession.label || t("waveform.saved")}
+                    </span>
+                    <button
+                      onClick={() => toggleFavorite(activeSavedSession.id)}
+                      title={t("library.favToggle")}
+                      className="rounded p-1 hover:bg-secondary"
+                    >
+                      <Star
+                        className={`h-3.5 w-3.5 ${
+                          activeSavedSession.favorite
+                            ? "fill-amber-400 text-amber-400"
+                            : "text-muted-foreground hover:text-amber-400"
+                        }`}
+                      />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      value={saveNameDraft}
+                      onChange={(e) => setSaveNameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") saveTakeToLibrary(false);
+                      }}
+                      placeholder={t("waveform.namePlaceholder")}
+                      className="w-44 rounded-md border border-border bg-background/70 px-2 py-0.5 text-[11px] text-foreground placeholder:text-muted-foreground/55 focus:border-primary/60 focus:outline-none"
+                    />
+                    <button
+                      onClick={() => saveTakeToLibrary(false)}
+                      className="flex items-center gap-1 rounded-md border border-primary/45 bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/25"
+                    >
+                      <Bookmark className="h-3 w-3" />
+                      {t("waveform.save")}
+                    </button>
+                    <button
+                      onClick={() => saveTakeToLibrary(true)}
+                      title={t("waveform.saveFav")}
+                      className="flex items-center gap-1 rounded-md border border-amber-400/40 bg-amber-400/10 px-2 py-0.5 text-[11px] font-medium text-amber-300 transition-colors hover:bg-amber-400/20"
+                    >
+                      <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                    </button>
+                  </div>
+                )
+              )}
+            </div>
+
+            <div className="min-h-0 flex-1 p-1.5">
+              <Waveform
+                data={result?.waveform ?? []}
+                duration={result?.duration ?? 0}
+                startSec={playhead}
+                regionEndSec={regionEnd}
+                playing={playing}
+                loop={loop}
+                speed={speed}
+                onSeek={handleWaveformSeek}
+                onSelectRegion={handleWaveformRegion}
+              />
+            </div>
+          </div>
+
+          {/* 프로 오디오급 연속 RTA 스펙트럼 */}
           <SpectrumPanel inputIdx={devices.inputIdx} recording={recording} />
-          <MetricsPanel metrics={result?.metrics ?? []} baseline={baseline} />
+
+          {/* 하단 스튜디오 음정 + 센트 바 튜너 */}
+          <PitchView />
         </div>
 
-        {/* 우측 — 녹음/재생, 스케일 연습, 기록 */}
-        <div className="flex min-h-0 flex-col gap-2 overflow-y-auto">
+        {/* 우측 — 녹음/볼륨/배속 컨트롤 · 스케일 연습 · 임시 테이크 & 즐겨찾기 보관함 */}
+        <div className="flex min-h-0 flex-col gap-2.5">
           <Transport
             recording={recording}
             playing={playing}
-            canPlay={!!result}
-            feedback={feedback}
-            level={level}
+            canPlay={!!result && result.duration > 0}
+            autoPlay={autoPlay}
+            loop={loop}
+            volume={volume}
+            muted={muted}
+            autoLevel={autoLevel}
+            speed={speed}
+            rms={rms}
+            peak={peak}
             elapsed={elapsed}
             onRecordToggle={onRecordToggle}
-            onPlay={() => playFrom(playhead)}
+            onPlay={() => playCurrent(playhead)}
             onStop={stopPlay}
-            onFeedbackChange={setFeedback}
+            onAutoPlayChange={setAutoPlay}
+            onLoopChange={handleLoopChange}
+            onVolumeChange={(v) => {
+              if (muted && v > 0) setMuted(false);
+              setVolume(v);
+            }}
+            onMuteToggle={() => setMuted((m) => !m)}
+            onAutoLevelChange={setAutoLevel}
+            onSpeedChange={handleSpeedChange}
           />
-          <ScalePractice />
+
+          <ScalePractice guideVolume={guideVolume} onGuideVolumeChange={setGuideVolume} />
+
           <SessionBar
+            scratchTakes={scratchTakes}
+            activeScratchId={activeScratchId}
             sessions={sessions}
-            currentId={currentId}
-            baselineId={baselineId}
-            onLoad={loadSession}
-            onPlay={(id) => api.play_session(id, feedback)}
-            onDelete={deleteSession}
-            onSetBaseline={setBaselineSession}
+            currentSessionId={currentSessionId}
+            playing={playing}
+            onSelectScratch={selectScratch}
+            onSaveScratch={(scId, fav) => saveTakeToLibrary(fav, scId)}
+            onLoadSession={loadSession}
+            onPlaySession={playSession}
+            onStopPlay={stopPlay}
+            onDeleteSession={deleteSession}
+            onRenameSession={renameSession}
+            onToggleFavorite={toggleFavorite}
+            onClearUntitled={clearUntitled}
           />
-          {/* 남는 공간에 큰 실시간 음정 */}
-          <PitchView />
         </div>
       </main>
 

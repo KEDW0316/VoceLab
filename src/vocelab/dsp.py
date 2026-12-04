@@ -1,4 +1,4 @@
-"""순수 신호 처리 헬퍼 (numpy만 의존, Qt/하드웨어 비의존).
+"""순수 신호 처리 헬퍼 (numpy/scipy만 의존, UI/하드웨어 비의존).
 
 UI·분석 양쪽에서 재사용하며 단위 테스트가 쉽도록 분리한다.
 """
@@ -41,49 +41,141 @@ def spectrum(
     *,
     fmin: float = 50.0,
     fmax: float = 16000.0,
-    n_out: int = 180,
+    n_out: int = 360,
     floor_db: float = -100.0,
 ) -> tuple[list[float], list[float]]:
-    """실시간 스펙트럼 분석기(EQ 곡선)용 단일 프레임 크기 스펙트럼.
+    """프로 오디오 RTA(EQ 분석기)용 고해상도 로그 주파수 크기 스펙트럼.
 
-    최근 오디오 한 프레임의 rFFT 크기를 **절대 dBFS**로 변환한다(프레임별 정규화 X).
-    풀스케일 사인(진폭 1)의 피크가 ≈0 dBFS가 되도록 기준화하므로, 잡소리는 바닥에
-    깔리고 축이 고정된다. 로그 주파수 축으로 n_out개 지점에 보간해 (freqs, db)를 반환.
+    - 최대 8192 샘플 Hann 창 + 최소 16384 포인트 제로패딩 rFFT를 사용해 저역 배음(H1, H2…)부터
+      고역 포먼트·배음까지 세밀하게 분해한다.
+    - 풀스케일 사인(진폭 1.0) 피크가 ≈0 dBFS가 되도록 절대 보정한다.
+    - 저주파 구간은 보간하고, 한 로그 구간에 여러 FFT 빈이 들어가는 고주파 구간은 구간 피크(max)를
+      취해 날카로운 배음 피크가 누락되지 않도록 한다(Voxengo SPAN / FabFilter Pro-Q 방식).
     """
     mono = np.asarray(mono, dtype=np.float64)
     if mono.size < 256:
         return [], []
 
-    n = min(4096, len(mono))
-    window = np.hanning(n)
-    seg = mono[-n:] * window
-    mag = np.abs(np.fft.rfft(seg))
-    freqs = np.fft.rfftfreq(n, d=1.0 / samplerate)
+    n_win = min(8192, mono.size)
+    seg = mono[-n_win:]
+    seg = seg - np.mean(seg)
+    window = np.hanning(n_win)
+    n_fft = max(16384, 1 << int(np.ceil(np.log2(n_win))))
 
-    # 절대 dBFS: Hann 창에서 풀스케일 사인 피크 ≈ N/4
-    ref = n / 4.0
+    mag = np.abs(np.fft.rfft(seg * window, n=n_fft))
+    freqs = np.fft.rfftfreq(n_fft, d=1.0 / samplerate)
+
+    # 절대 dBFS: Hann 창 coherent gain = 0.5 → 단측 스펙트럼 풀스케일 사인 피크 = n_win / 4
+    ref = n_win / 4.0
     db = 20.0 * np.log10(mag / ref + 1e-12)
     np.clip(db, floor_db, 6.0, out=db)
 
-    keep = (freqs >= fmin) & (freqs <= fmax)
+    nyq_cap = min(fmax, float(freqs[-1]))
+    if nyq_cap <= fmin:
+        return [], []
+
+    keep = (freqs >= fmin * 0.8) & (freqs <= nyq_cap * 1.05)
     if not keep.any():
         return [], []
-    f, d = freqs[keep], db[keep]
+    f_sub = freqs[keep]
+    d_sub = db[keep]
 
-    target = np.logspace(np.log10(fmin), np.log10(min(fmax, f[-1])), n_out)
-    interp = np.interp(target, f, d)
-    return [round(float(x), 1) for x in target], [round(float(y), 1) for y in interp]
+    target = np.logspace(np.log10(fmin), np.log10(nyq_cap), n_out)
+    interp = np.interp(target, f_sub, d_sub)
+
+    # 로그 간격이 FFT 빈 간격보다 넓어지는 중·고역에서는 구간 내 최대값을 반영해 배음 피크 보존
+    edges = np.empty(n_out + 1, dtype=np.float64)
+    edges[1:-1] = np.sqrt(target[:-1] * target[1:])
+    edges[0] = fmin
+    edges[-1] = nyq_cap
+    idx_lo = np.searchsorted(f_sub, edges[:-1], side="left")
+    idx_hi = np.searchsorted(f_sub, edges[1:], side="right")
+
+    out_db = interp.copy()
+    for i in range(n_out):
+        lo, hi = int(idx_lo[i]), int(idx_hi[i])
+        if hi - lo >= 2:
+            out_db[i] = max(out_db[i], float(np.max(d_sub[lo:hi])))
+
+    return [round(float(x), 1) for x in target], [round(float(y), 2) for y in out_db]
+
+
+def time_stretch(
+    mono: np.ndarray, rate: float, samplerate: int = 44100
+) -> np.ndarray:
+    """음정(피치)을 그대로 유지한 채 재생 속도를 조절하는 WSOLA 타임스트레치.
+
+    rate < 1.0 이면 느리게(예: 0.75x, 0.5x), rate > 1.0 이면 빠르게.
+    보컬 발성의 온셋·음정 흔들림·비브라토를 음정 변화 없이 천천히 들어볼 때 사용한다.
+    """
+    x = np.asarray(mono, dtype=np.float32)
+    if x.ndim == 2:
+        x = x[:, 0]
+    if x.size == 0 or abs(rate - 1.0) < 0.02:
+        return x
+
+    rate = float(np.clip(rate, 0.4, 2.0))
+    win = max(256, int(round(0.036 * samplerate)))  # ~36ms 창 (남/여 기본주파수 2~6주기 포함)
+    if win % 2 == 1:
+        win += 1
+    if x.size <= win * 2:
+        # 매우 짧은 신호는 단순 선형 보간 길이만 맞춤
+        out_len = max(1, int(round(x.size / rate)))
+        return np.interp(
+            np.linspace(0, x.size - 1, out_len), np.arange(x.size), x
+        ).astype(np.float32)
+
+    hop_s = win // 2  # 합성 홉 (50% overlap → Hann COLA 조건 만족)
+    hop_a = hop_s * rate  # 분석 홉
+    tol = max(32, int(round(0.012 * samplerate)))  # ±12ms 위상 정렬 탐색 범위
+    window = np.hanning(win).astype(np.float32)
+
+    out_len = int(round(x.size / rate)) + win
+    out = np.zeros(out_len, dtype=np.float32)
+    norm = np.zeros(out_len, dtype=np.float32)
+
+    pos_a = 0.0
+    pos_s = 0
+    prev_natural: np.ndarray | None = None
+
+    while pos_s + win < out_len and int(pos_a) + win < x.size:
+        center = int(round(pos_a))
+        if prev_natural is not None and prev_natural.size == win:
+            lo = max(0, center - tol)
+            hi = min(x.size - win, center + tol)
+            if hi > lo:
+                # 4배 데시메이션 상관으로 빠르게 최적 위상 오프셋 탐색
+                ref_d = prev_natural[::4]
+                ref_energy = float(np.dot(ref_d, ref_d))
+                if ref_energy > 1e-8:
+                    search = x[lo : hi + win : 4]
+                    corr = np.correlate(search, ref_d, mode="valid")
+                    best = int(np.argmax(corr)) * 4
+                    center = min(hi, lo + best)
+
+        frame = x[center : center + win]
+        out[pos_s : pos_s + win] += frame * window
+        norm[pos_s : pos_s + win] += window
+
+        nat_start = center + hop_s
+        if nat_start + win <= x.size:
+            prev_natural = x[nat_start : nat_start + win]
+        else:
+            prev_natural = None
+
+        pos_a += hop_a
+        pos_s += hop_s
+
+    valid = norm > 1e-4
+    out[valid] /= norm[valid]
+    trimmed_len = min(out_len, max(1, int(round(x.size / rate))))
+    return np.clip(out[:trimmed_len], -1.0, 1.0).astype(np.float32)
 
 
 def representative_window(
     mono: np.ndarray, samplerate: int, max_sec: float = 12.0
 ) -> np.ndarray:
-    """긴 녹음에서 지표 분석용 '대표 구간'을 고른다.
-
-    max_sec 이하이면 그대로. 길면 에너지(RMS)가 가장 강한 max_sec 길이 구간을
-    슬라이딩으로 찾아 반환한다(무음·약한 도입/꼬리 회피). 전체 녹음의 지표는
-    의미가 옅으므로 대표 구간만 분석해 빠르고 유의미하게.
-    """
+    """긴 녹음에서 지표 분석용 '대표 구간'을 고른다."""
     mono = np.asarray(mono, dtype=np.float64)
     w = int(max_sec * samplerate)
     if mono.size <= w:
@@ -108,11 +200,7 @@ def detect_pitch(
     fmax: float = 1200.0,
     rms_gate: float = 0.004,
 ) -> float | None:
-    """자기상관 기반 실시간 F0(Hz) 추정. 명확한 피치가 없으면 None.
-
-    최근 프레임(최대 4096)에서 정규화 자기상관의 최대 피크를 찾고, 포물선 보간으로
-    세밀화한다. RMS가 너무 낮거나(무음) 피크가 약하면 None.
-    """
+    """자기상관 기반 실시간 F0(Hz) 추정. 명확한 피치가 없으면 None."""
     x = np.asarray(mono, dtype=np.float64)
     if x.size < 1024:
         return None
@@ -131,7 +219,7 @@ def detect_pitch(
         return None
 
     peak = int(np.argmax(corr[lag_min:lag_max])) + lag_min
-    if corr[peak] / corr[0] < 0.3:  # 약한 주기성 → 무피치
+    if corr[peak] / corr[0] < 0.3:
         return None
 
     a, b, c = corr[peak - 1], corr[peak], corr[peak + 1]
@@ -147,10 +235,7 @@ def detect_pitch(
 
 
 def ltas(mono: np.ndarray, samplerate: int, *, nperseg: int = 2048) -> tuple[np.ndarray, np.ndarray]:
-    """Welch 평균 파워 스펙트럼을 계산해 (freqs, power)를 반환한다.
-
-    공명·음색 관련 밴드 측정(Alpha ratio, Hammarberg, SPR)의 공통 기반.
-    """
+    """Welch 평균 파워 스펙트럼을 계산해 (freqs, power)를 반환한다."""
     from scipy.signal import welch
 
     n = min(nperseg, len(mono))
@@ -176,31 +261,18 @@ def _safe_db(ratio: float) -> float | None:
 
 
 def alpha_ratio(freqs: np.ndarray, power: np.ndarray) -> float | None:
-    """Alpha ratio (dB) = 1–5 kHz 에너지 / 50 Hz–1 kHz 에너지.
-
-    발성 노력·음색의 밝기. 값이 높을수록(덜 음수) 고역 에너지가 풍부.
-    """
     low = _band_sum(freqs, power, 50, 1000)
     high = _band_sum(freqs, power, 1000, 5000)
     return _safe_db(high / low) if low > 0 else None
 
 
 def hammarberg_index(freqs: np.ndarray, power: np.ndarray) -> float | None:
-    """Hammarberg index (dB) = 0–2 kHz 최대 − 2–5 kHz 최대.
-
-    저역 대비 고역 피크 차이. 값이 클수록 고역 에너지가 상대적으로 약함.
-    """
     low = _band_max(freqs, power, 0, 2000)
     high = _band_max(freqs, power, 2000, 5000)
     return _safe_db(low / high) if high > 0 else None
 
 
 def singing_power_ratio(freqs: np.ndarray, power: np.ndarray) -> float | None:
-    """SPR (dB) = 0–2 kHz 최대 피크 − 2–4 kHz 최대 피크.
-
-    Singer's Formant(성악적 울림, ~2.8–3.4 kHz) 지표. 값이 **낮을수록**
-    2–4 kHz 공명이 강해 또렷한 '링'이 있는 발성.
-    """
     low = _band_max(freqs, power, 0, 2000)
     high = _band_max(freqs, power, 2000, 4000)
     return _safe_db(low / high) if high > 0 else None
@@ -212,14 +284,6 @@ def singing_power_ratio(freqs: np.ndarray, power: np.ndarray) -> float | None:
 def vibrato_from_contour(
     f0_hz: np.ndarray, dt: float
 ) -> tuple[float | None, float | None]:
-    """F0 컨투어에서 비브라토 (rate_Hz, extent_semitones)를 추정한다.
-
-    f0_hz: 균일 시간 간격(dt초)의 기본주파수 배열. 무성 구간은 0 또는 NaN.
-    반환: (비브라토 주기[Hz], 진폭[반음, peak-to-peak]). 추정 불가 시 (None, None).
-
-    절차: 유성 최장 구간 → 반음 변환 → 추세 제거 → FFT로 3–9 Hz 대역 피크를
-    찾아 rate, 정현파 가정으로 extent(peak-to-peak)를 산출.
-    """
     f0 = np.asarray(f0_hz, dtype=np.float64).copy()
     f0[f0 <= 0] = np.nan
 
@@ -227,17 +291,13 @@ def vibrato_from_contour(
     if voiced.sum() < 8:
         return None, None
 
-    # 가장 긴 연속 유성 구간 선택
     start, length = _longest_true_run(voiced)
-    if length * dt < 0.3:  # 0.3초 미만이면 비브라토 추정 불가
+    if length * dt < 0.3:
         return None, None
     seg = f0[start : start + length]
 
-    # 반음(semitone) 변환. 드리프트 제거는 아래 FFT 밴드패스(3–9 Hz)가 담당하므로
-    # 별도 이동평균 추세제거는 하지 않는다(이동평균은 비브라토 성분을 왜곡함).
     semitones = 12.0 * np.log2(seg / np.nanmedian(seg))
 
-    # FFT로 3–9 Hz 대역의 주된 진동수 탐색 (rate)
     n = semitones.size
     window = np.hanning(n)
     spec = np.abs(np.fft.rfft(semitones * window))
@@ -249,9 +309,6 @@ def vibrato_from_contour(
     band_idx = np.flatnonzero(band)
     rate = float(fft_freqs[band_idx[np.argmax(spec[band])]])
 
-    # extent는 비브라토 대역만 FFT 밴드패스로 분리한 뒤 산출한다.
-    # 저주파 드리프트와 고주파 피치 추적 노이즈가 제거되어,
-    # 정현파 가정(peak-to-peak = 2*sqrt(2)*RMS)이 잘 성립한다.
     spec_raw = np.fft.rfft(semitones)
     spec_raw[~band] = 0.0
     filtered = np.fft.irfft(spec_raw, n=n)
@@ -260,7 +317,6 @@ def vibrato_from_contour(
 
 
 def _longest_true_run(mask: np.ndarray) -> tuple[int, int]:
-    """불리언 배열에서 가장 긴 True 연속 구간의 (시작, 길이)."""
     best_start = best_len = 0
     cur_start = cur_len = 0
     for i, v in enumerate(mask):

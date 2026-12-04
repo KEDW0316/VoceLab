@@ -183,7 +183,7 @@ export default function App() {
 
   const onRecordToggle = useCallback(async () => {
     if (!recording) {
-      stopPlay();
+      if (playing) stopPlay();
       setPlayhead(0);
       setRegionEnd(null);
       await api.start_recording(devices.inputIdx);
@@ -217,7 +217,7 @@ export default function App() {
         setStatus({ key: "st.recordedIdle", vars: { s: quick.duration.toFixed(1) } });
       }
     }
-  }, [recording, devices.inputIdx, autoPlay, loop, speed, stopPlay, refreshLists, schedulePlayEnd]);
+  }, [recording, playing, devices.inputIdx, autoPlay, loop, speed, stopPlay, refreshLists, schedulePlayEnd]);
 
   // 파형 클릭 시킹 & 드래그 구간 선택
   const handleWaveformSeek = (sec: number) => {

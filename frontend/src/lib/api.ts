@@ -75,7 +75,29 @@ const mockApi: PyApi = {
   async solfege_for(scaleKey) {
     return mock.mockScales.find((s) => s.key === scaleKey)?.solfege ?? "";
   },
-  async play_guide_tone() {},
+  async play_guide_tone(_scaleKey, _tonic, tempo = 1) {
+    return 2.6 / tempo;
+  },
+  async play_scale_step(_scaleKey, _tonic, tempo = 1, cue = true) {
+    const cueSec = cue ? 0.55 / Math.sqrt(tempo) : 0;
+    return { duration: cueSec + 2.8 / tempo, cue_sec: cueSec };
+  },
+  async build_scale_sequence(startTonic, endTonic, roundTrip = true) {
+    const notes = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    const toMidi = (s: string) => {
+      const m = s.match(/^([A-G]#?)(-?\d+)$/);
+      if (!m) return 60;
+      return (Number(m[2]) + 1) * 12 + notes.indexOf(m[1]);
+    };
+    const fromMidi = (midi: number) => `${notes[((midi % 12) + 12) % 12]}${Math.floor(midi / 12) - 1}`;
+    const m0 = toMidi(startTonic);
+    const m1 = toMidi(endTonic);
+    if (m0 === m1) return [fromMidi(m0)];
+    const step = m1 > m0 ? 1 : -1;
+    const fwd: string[] = [];
+    for (let m = m0; step > 0 ? m <= m1 : m >= m1; m += step) fwd.push(fromMidi(m));
+    return roundTrip && fwd.length > 1 ? [...fwd, ...fwd.slice(0, -1).reverse()] : fwd;
+  },
   async list_scratch() {
     return mockScratchState;
   },

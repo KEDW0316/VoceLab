@@ -14,12 +14,12 @@ export const mockOutputs: Device[] = [
 ];
 
 export const mockScales: Scale[] = [
-  { key: "five_tone", name: "5-tone 스케일", syllable: "마/아 (ma)", glide: false, solfege: "도 레 미 파 솔 파 미 레 도", description: "도레미파솔파미레도. 가장 기본적인 음정 워밍업. 반음씩 올려가며 반복." },
-  { key: "major_octave", name: "메이저 스케일 (옥타브)", syllable: "아 (ah)", glide: false, solfege: "도 레 미 파 솔 라 시 도˙ …", description: "한 옥타브 전체를 오르내린다." },
-  { key: "major_triad", name: "아르페지오 (3화음)", syllable: "마/모 (mo)", glide: false, solfege: "도 미 솔 도˙ 솔 미 도", description: "화음 음정 감각과 음역 확장에 좋다." },
-  { key: "staccato_arp", name: "스타카토 아르페지오", syllable: "하/헤 (he)", glide: false, solfege: "도 미 솔 미 도", description: "짧게 끊어서. 성대 민첩성·온셋 훈련." },
-  { key: "sustained_vowel", name: "지속 모음 (롱톤)", syllable: "아 (ah)", glide: false, solfege: "도", description: "한 음을 길게 내며 호흡 지지와 공명 밸런스를 확인." },
-  { key: "siren", name: "사이렌 (글라이드)", syllable: "응 (ng)", glide: true, solfege: "글라이드 ↗↘", description: "끊지 않고 한 옥타브 오르내리며 성구를 자연스럽게 연결." },
+  { key: "five_tone", name: "5-tone 스케일", syllable: "마/아 (ma)", glide: false, max_offset: 7, min_offset: 0, solfege: "도 레 미 파 솔 파 미 레 도", description: "도레미파솔파미레도. 가장 기본적인 음정 워밍업. 반음씩 올려가며 반복." },
+  { key: "major_octave", name: "메이저 스케일 (옥타브)", syllable: "아 (ah)", glide: false, max_offset: 12, min_offset: 0, solfege: "도 레 미 파 솔 라 시 도˙ …", description: "한 옥타브 전체를 오르내린다." },
+  { key: "major_triad", name: "아르페지오 (3화음)", syllable: "마/모 (mo)", glide: false, max_offset: 12, min_offset: 0, solfege: "도 미 솔 도˙ 솔 미 도", description: "화음 음정 감각과 음역 확장에 좋다." },
+  { key: "staccato_arp", name: "스타카토 아르페지오", syllable: "하/헤 (he)", glide: false, max_offset: 7, min_offset: 0, solfege: "도 미 솔 미 도", description: "짧게 끊어서. 성대 민첩성·온셋 훈련." },
+  { key: "sustained_vowel", name: "지속 모음 (롱톤)", syllable: "아 (ah)", glide: false, max_offset: 0, min_offset: 0, solfege: "도", description: "한 음을 길게 내며 호흡 지지와 공명 밸런스를 확인." },
+  { key: "siren", name: "사이렌 (글라이드)", syllable: "응 (ng)", glide: true, max_offset: 12, min_offset: 0, solfege: "글라이드 ↗↘", description: "끊지 않고 한 옥타브 오르내리며 성구를 자연스럽게 연결." },
 ];
 
 function mk(

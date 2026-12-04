@@ -60,6 +60,8 @@ export interface Scale {
   syllable: string;
   solfege: string;
   glide: boolean;
+  max_offset?: number;
+  min_offset?: number;
 }
 
 export interface MeterState {
@@ -93,7 +95,18 @@ export interface PyApi {
   stop_playback(): Promise<void>;
   list_scales(): Promise<Scale[]>;
   solfege_for(scaleKey: string, tonic: string): Promise<string>;
-  play_guide_tone(scaleKey: string, tonic: string): Promise<void>;
+  play_guide_tone(scaleKey: string, tonic: string, tempo?: number): Promise<number>;
+  play_scale_step(
+    scaleKey: string,
+    tonic: string,
+    tempo?: number,
+    cue?: boolean
+  ): Promise<{ duration: number; cue_sec: number }>;
+  build_scale_sequence(
+    startTonic: string,
+    endTonic: string,
+    roundTrip?: boolean
+  ): Promise<string[]>;
   list_scratch(): Promise<ScratchTake[]>;
   load_scratch(scratchId: string): Promise<AnalysisResult | null>;
   delete_scratch(scratchId: string): Promise<boolean>;

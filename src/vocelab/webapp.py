@@ -22,7 +22,14 @@ from vocelab.audio import AudioEngine, input_devices, output_devices
 from vocelab.dsp import representative_window, spectrum, time_stretch
 from vocelab.scales import SCALES, get_scale
 from vocelab.sessions import SessionStore
-from vocelab.synth import freq_to_note, note_name_to_freq, solfege, synthesize
+from vocelab.synth import (
+    build_tonic_sequence,
+    freq_to_note,
+    note_name_to_freq,
+    solfege,
+    synthesize,
+    synthesize_step,
+)
 
 MAX_SCRATCH_TAKES = 6
 
@@ -96,6 +103,8 @@ def analysis_payload(samples: np.ndarray, samplerate: int) -> dict:
 
 
 def scale_payload(scale, tonic: str) -> dict:
+    max_off = max(scale.pattern) if scale.pattern else 0
+    min_off = min(scale.pattern) if scale.pattern else 0
     return {
         "key": scale.key,
         "name": scale.name,
@@ -103,6 +112,8 @@ def scale_payload(scale, tonic: str) -> dict:
         "syllable": scale.syllable,
         "glide": scale.glide,
         "solfege": "글라이드 ↗↘" if scale.glide else solfege(scale.pattern),
+        "max_offset": int(max_off),
+        "min_offset": int(min_off),
     }
 
 
@@ -478,14 +489,46 @@ class Api:
             return ""
         return "글라이드 ↗↘" if s.glide else solfege(s.pattern)
 
-    def play_guide_tone(self, scale_key: str, tonic: str) -> None:
+    def play_guide_tone(self, scale_key: str, tonic: str, tempo: float = 1.0) -> float:
         s = get_scale(scale_key)
         if s is None:
-            return
-        buf = synthesize(s, note_name_to_freq(tonic), self.engine.samplerate)
+            return 0.0
+        buf = synthesize(s, note_name_to_freq(tonic), self.engine.samplerate, tempo=float(tempo))
         self.engine.play(
             data=buf, device=self._output_index, loop=False, is_guide=True
         )
+        return round(len(buf) / self.engine.samplerate, 3)
+
+    def play_scale_step(
+        self,
+        scale_key: str,
+        tonic: str,
+        tempo: float = 1.0,
+        cue: bool = True,
+    ) -> dict:
+        """연속 스케일 연습의 1단계(예비 화음 큐 + 본 스케일)를 재생하고 소요 시간을 반환."""
+        s = get_scale(scale_key)
+        if s is None:
+            return {"duration": 0.0, "cue_sec": 0.0}
+        buf, cue_sec = synthesize_step(
+            s,
+            note_name_to_freq(tonic),
+            samplerate=self.engine.samplerate,
+            tempo=float(tempo),
+            cue=bool(cue),
+        )
+        self.engine.play(
+            data=buf, device=self._output_index, loop=False, is_guide=True
+        )
+        return {
+            "duration": round(len(buf) / self.engine.samplerate, 3),
+            "cue_sec": round(cue_sec, 3),
+        }
+
+    def build_scale_sequence(
+        self, start_tonic: str, end_tonic: str, round_trip: bool = True
+    ) -> list[str]:
+        return build_tonic_sequence(start_tonic, end_tonic, round_trip=bool(round_trip))
 
 
 def _dist_index() -> Path:

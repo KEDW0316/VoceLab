@@ -53,6 +53,29 @@ export function tonicDisplay(tonic: string, lang: Lang): string {
   return `${tonic} (${koOct}옥 ${KO_NOTE[note] ?? note})`;
 }
 
+export function noteToMidi(tonic: string): number {
+  const m = tonic.trim().toUpperCase().match(/^([A-G]#?)(-?\d+)$/);
+  if (!m) return 60;
+  return (Number(m[2]) + 1) * 12 + NOTE_NAMES.indexOf(m[1]);
+}
+
+export function midiToNote(midi: number): string {
+  const rounded = Math.round(midi);
+  const note = NOTE_NAMES[((rounded % 12) + 12) % 12];
+  const octave = Math.floor(rounded / 12) - 1;
+  return `${note}${octave}`;
+}
+
+export function buildSequenceLocal(startTonic: string, endTonic: string, roundTrip: boolean): string[] {
+  const m0 = noteToMidi(startTonic);
+  const m1 = noteToMidi(endTonic);
+  if (m0 === m1) return [midiToNote(m0)];
+  const step = m1 > m0 ? 1 : -1;
+  const fwd: string[] = [];
+  for (let m = m0; step > 0 ? m <= m1 : m >= m1; m += step) fwd.push(midiToNote(m));
+  return roundTrip && fwd.length > 1 ? [...fwd, ...fwd.slice(0, -1).reverse()] : fwd;
+}
+
 // 임의 주파수(Hz) → 가장 가까운 음이름 표기 (스펙트럼 크로스헤어용)
 export function freqToNoteLabel(hz: number, lang: Lang): string {
   if (!(hz > 20)) return "";

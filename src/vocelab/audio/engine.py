@@ -21,6 +21,7 @@ class AudioEngine:
 
         self._stream = None  # sd.InputStream (녹음 중일 때만)
         self._out_stream = None  # sd.OutputStream (재생 중일 때만)
+        self._guide_playing = False  # 스케일 가이드 재생 중 여부 (동시 녹음 허용)
         self._monitor_stream = None  # sd.InputStream (상시 모니터: 스펙트럼/피치용)
         self._frames: list[np.ndarray] = []
         self._lock = threading.Lock()
@@ -107,7 +108,8 @@ class AudioEngine:
 
         import sounddevice as sd
 
-        self.stop_playback()
+        if not self._guide_playing:
+            self.stop_playback()
         self.stop_monitor()
         ch = channels or self.channels
         self._frames = []
@@ -232,6 +234,8 @@ class AudioEngine:
         )
         pos = {"i": start}
 
+        self._guide_playing = bool(is_guide)
+
         def callback(outdata, frames, time_info, status):  # noqa: ANN001
             raw_block, pos["i"], filled, stop = self._fill_block(
                 region_pcm, pos["i"], frames, loop, loop_start=loop_origin
@@ -241,9 +245,10 @@ class AudioEngine:
                 outdata[:] = raw_block
             else:
                 np.clip(raw_block * gain, -1.0, 1.0, out=outdata)
-            with self._lock:
-                # 스펙트럼/피치는 스피커 볼륨 노브와 무관하게 원 신호 기준으로 일관되게 표시
-                self._push_recent(raw_block[:filled, 0])
+            if not self.is_recording:
+                with self._lock:
+                    # 녹음 중에는 마이크 입력만 스펙트럼/피치에 반영 (가이드음 혼입 방지)
+                    self._push_recent(raw_block[:filled, 0])
             if stop:
                 raise sd.CallbackStop
 
@@ -258,10 +263,12 @@ class AudioEngine:
 
     def _on_playback_finished(self) -> None:
         self._out_stream = None
+        self._guide_playing = False
 
     def stop_playback(self) -> None:
         import sounddevice as sd
 
+        self._guide_playing = False
         if self._out_stream is not None:
             try:
                 self._out_stream.stop()

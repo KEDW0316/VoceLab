@@ -5,10 +5,13 @@ import pytest
 
 from vocelab.scales import SCALES, SCALES_BY_KEY, get_scale
 from vocelab.synth import (
+    build_tonic_sequence,
+    midi_to_note_name,
     note_name_to_freq,
     note_name_to_midi,
     solfege,
     synthesize,
+    synthesize_step,
 )
 
 SR = 44100
@@ -66,3 +69,24 @@ def test_scale_library_integrity():
 
 def test_get_scale_unknown_returns_none():
     assert get_scale("nope") is None
+
+
+def test_build_tonic_sequence_round_trip_and_one_way():
+    assert midi_to_note_name(60) == "C4"
+    seq = build_tonic_sequence("C3", "E3", round_trip=True)
+    assert seq == ["C3", "C#3", "D3", "D#3", "E3", "D#3", "D3", "C#3", "C3"]
+    asc = build_tonic_sequence("C3", "E3", round_trip=False)
+    assert asc == ["C3", "C#3", "D3", "D#3", "E3"]
+    desc = build_tonic_sequence("E3", "C3", round_trip=False)
+    assert desc == ["E3", "D#3", "D3", "C#3", "C3"]
+
+
+def test_synthesize_step_with_cue_chord():
+    s = get_scale("five_tone")
+    plain, cue0 = synthesize_step(s, note_name_to_freq("C4"), SR, tempo=1.0, cue=False)
+    with_cue, cue_sec = synthesize_step(s, note_name_to_freq("C4"), SR, tempo=1.0, cue=True)
+    assert cue0 == 0.0
+    assert cue_sec > 0.4
+    assert len(with_cue) > len(plain)
+    assert np.abs(with_cue).max() <= 1.0
+

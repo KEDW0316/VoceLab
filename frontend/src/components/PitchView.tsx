@@ -1,20 +1,15 @@
-import { useEffect, useState } from "react";
 import { Music4 } from "lucide-react";
-import { api } from "@/lib/api";
+import type { PitchState } from "@/lib/types";
 import { useI18n } from "@/lib/i18n";
 import { pitchDisplay } from "@/lib/content";
 
-type Pitch = { hz: number | null; note?: string; octave?: number; cents?: number };
+interface Props {
+  pitch: PitchState;
+}
 
 // 하단 스튜디오 음정 튜너 스트립: 큰 음이름(한국식 2옥 라 / 과학식 A4) + 시각적 센트 바(-50..0..+50)
-export function PitchView() {
+export function PitchView({ pitch: p }: Props) {
   const { lang, t } = useI18n();
-  const [p, setP] = useState<Pitch>({ hz: null });
-
-  useEffect(() => {
-    const timer = window.setInterval(async () => setP(await api.get_pitch()), 75);
-    return () => window.clearInterval(timer);
-  }, []);
 
   const has = p.hz != null;
   const cents = Math.max(-50, Math.min(50, p.cents ?? 0));
@@ -36,7 +31,6 @@ export function PitchView() {
 
       {has ? (
         <>
-          {/* 큰 음이름 표시 */}
           <div className="num flex min-w-[148px] items-baseline gap-1.5">
             {lang === "ko" ? (
               <>
@@ -55,14 +49,11 @@ export function PitchView() {
             )}
           </div>
 
-          {/* 중앙 제로(-50 .. 0 .. +50 cents) 튜너 바 */}
           <div className="flex flex-1 flex-col gap-1">
             <div className="relative h-3 w-full overflow-hidden rounded-full bg-secondary/80">
-              {/* 중앙 기준선 + ±10센트 안정 존 */}
               <div className="absolute inset-y-0 left-[40%] right-[40%] bg-emerald-500/10" />
               <div className="absolute inset-y-0 left-1/2 w-[1.5px] -translate-x-1/2 bg-white/50" />
 
-              {/* 편차 막대 */}
               <div
                 className="absolute inset-y-0.5 rounded-full transition-all duration-75"
                 style={{
@@ -81,7 +72,6 @@ export function PitchView() {
             </div>
           </div>
 
-          {/* 우측 정밀 수치 */}
           <div className="num flex min-w-[116px] flex-col items-end">
             <span className="text-base font-semibold" style={{ color: centColor }}>
               {(p.cents ?? 0) > 0 ? `+${p.cents}` : p.cents} {t("pitch.cents")}

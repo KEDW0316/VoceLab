@@ -77,3 +77,16 @@ def test_api_set_output_device():
     assert api._output_index == 3
     api.set_output_device(None)
     assert api._output_index is None
+
+
+def test_frontend_api_bridge_guards_empty_pywebview_preload():
+    """회귀 방지: pywebview 6.x는 초기에 빈 객체 window.pywebview.api={} 를 먼저 주입하므로
+    단순 !!window.pywebview?.api 체크는 메서드 미바인딩 크래시(검은 화면)를 유발한다."""
+    from pathlib import Path
+
+    api_ts = (Path(__file__).resolve().parents[1] / "frontend" / "src" / "lib" / "api.ts").read_text(
+        encoding="utf-8"
+    )
+    assert "!!window.pywebview?.api" not in api_ts
+    assert 'typeof (window.pywebview?.api' in api_ts and '.list_devices === "function"' in api_ts
+

@@ -10,6 +10,7 @@ export interface DevicesState {
   outputIdx: number | null;
   inputLabel: string | null;
   outputLabel: string | null;
+  loaded: boolean;
   setInput: (idx: number) => void;
   setOutput: (idx: number) => void;
   refresh: () => void;
@@ -27,6 +28,7 @@ export function useDevices(): DevicesState {
   const [outputs, setOutputs] = useState<Device[]>([]);
   const [inputIdx, setInputIdx] = useState<number | null>(null);
   const [outputIdx, setOutputIdx] = useState<number | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   const refresh = useCallback(() => {
     api.list_devices().then(({ inputs, outputs }) => {
@@ -37,6 +39,7 @@ export function useDevices(): DevicesState {
       setInputIdx(i?.index ?? null);
       setOutputIdx(o?.index ?? null);
       api.set_output_device(o?.index ?? null);
+      setLoaded(true);
     });
   }, []);
 
@@ -63,6 +66,7 @@ export function useDevices(): DevicesState {
     outputIdx,
     inputLabel: inputs.find((d) => d.index === inputIdx)?.label ?? null,
     outputLabel: outputs.find((d) => d.index === outputIdx)?.label ?? null,
+    loaded,
     setInput,
     setOutput,
     refresh,

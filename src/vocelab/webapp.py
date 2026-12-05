@@ -20,6 +20,7 @@ from vocelab.analysis.rating import direction, rate
 from vocelab.analysis.references import reference_for
 from vocelab.audio import AudioEngine, input_devices, output_devices
 from vocelab.dsp import (
+    PRAAT_LOCK,
     detect_formants_live,
     representative_window,
     spectrum,
@@ -459,6 +460,68 @@ class Api:
             max_formant=float(max_formant),
         )
 
+    def get_live_frame(
+        self, include_formants: bool = True, max_formant: float = 5000.0
+    ) -> dict:
+        """단일 직렬 IPC 폴링용 통합 실시간 프레임 (미터 + 스펙트럼 + 음정 + 포먼트).
+
+        여러 setInterval이 동시에 pywebview WebView2 브리지를 호출해 발생하는 스레드 경합을
+        원천 차단하기 위해 한 번의 호출로 모든 실시간 시각화 데이터를 묶어 반환한다.
+        """
+        samples = self.engine.recent_samples()
+        sr = self.engine.samplerate
+        freqs, db = spectrum(samples, sr)
+
+        pitch_out: dict = {"hz": None}
+        formant_out: dict | None = None
+
+        if include_formants:
+            formant_out = detect_formants_live(
+                samples, sr, max_formant=float(max_formant)
+            )
+            f0 = formant_out.get("f0")
+            if f0:
+                name, octave, cents = freq_to_note(float(f0))
+                pitch_out = {
+                    "hz": round(float(f0), 1),
+                    "note": name,
+                    "octave": octave,
+                    "cents": cents,
+                }
+        else:
+            mono = to_mono_f64(samples)
+            if mono.size >= int(sr * 0.06):
+                tail = mono[-int(sr * 0.18) :]
+                try:
+                    import parselmouth
+
+                    with PRAAT_LOCK:
+                        snd = parselmouth.Sound(tail, sampling_frequency=sr)
+                        p_obj = snd.to_pitch(0.01, 65.0, 1000.0)
+                        pf = p_obj.selected_array["frequency"]
+                        voiced = pf[pf > 0]
+                        if voiced.size > 0:
+                            hz = float(np.median(voiced))
+                            name, octave, cents = freq_to_note(hz)
+                            pitch_out = {
+                                "hz": round(hz, 1),
+                                "note": name,
+                                "octave": octave,
+                                "cents": cents,
+                            }
+                except Exception:  # noqa: BLE001
+                    pass
+
+        return {
+            "rms": float(self.engine.current_level),
+            "peak": float(self.engine.current_peak),
+            "playing": bool(self.engine.is_playing),
+            "freqs": freqs,
+            "db": db,
+            "pitch": pitch_out,
+            "formant": formant_out,
+        }
+
     def get_pitch(self) -> dict:
         """실시간 음정 — Praat(Parselmouth) 자기상관 피치로 F0 추정 후 노트/옥타브/센트."""
         mono = to_mono_f64(self.engine.recent_samples())
@@ -470,13 +533,14 @@ class Api:
         try:
             import parselmouth
 
-            snd = parselmouth.Sound(tail, sampling_frequency=sr)
-            pitch = snd.to_pitch(0.01, 65.0, 1000.0)
-            freqs = pitch.selected_array["frequency"]
-            voiced = freqs[freqs > 0]
-            if voiced.size == 0:
-                return {"hz": None}
-            hz = float(np.median(voiced))
+            with PRAAT_LOCK:
+                snd = parselmouth.Sound(tail, sampling_frequency=sr)
+                pitch = snd.to_pitch(0.01, 65.0, 1000.0)
+                freqs = pitch.selected_array["frequency"]
+                voiced = freqs[freqs > 0]
+                if voiced.size == 0:
+                    return {"hz": None}
+                hz = float(np.median(voiced))
         except Exception:  # noqa: BLE001
             return {"hz": None}
         name, octave, cents = freq_to_note(hz)

@@ -82,6 +82,7 @@ def analyze(samples: np.ndarray, samplerate: int) -> VoiceMetrics:
     """
     import parselmouth as pm
     from parselmouth.praat import call
+    from vocelab.dsp import PRAAT_LOCK
 
     mono = to_mono_f64(samples)
     metrics: list[Metric] = []
@@ -97,6 +98,11 @@ def analyze(samples: np.ndarray, samplerate: int) -> VoiceMetrics:
             add(key, label, None, unit, desc, normal)
         return VoiceMetrics(metrics)
 
+    with PRAAT_LOCK:
+        return _analyze_locked(pm, call, mono, samplerate, metrics, add)
+
+
+def _analyze_locked(pm, call, mono: np.ndarray, samplerate: int, metrics: list[Metric], add) -> VoiceMetrics:
     snd = pm.Sound(mono, sampling_frequency=samplerate)
 
     # --- CPPS (핵심 지표, 요구 3) -------------------------------------------

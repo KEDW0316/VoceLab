@@ -25,6 +25,7 @@ class AudioEngine:
         self._monitor_stream = None  # sd.InputStream (상시 모니터: 스펙트럼/피치용)
         self._frames: list[np.ndarray] = []
         self._lock = threading.Lock()
+        self._stream_lock = threading.Lock()
         self._level = 0.0
         self._peak = 0.0
 
@@ -71,23 +72,28 @@ class AudioEngine:
 
     # ---- 상시 모니터 (녹음 안 할 때도 스펙트럼이 흐르도록) -------------------
     def start_monitor(self, device: int | None = None) -> None:
-        if self.is_recording or self._monitor_stream is not None:
-            return
-        import sounddevice as sd
+        with self._stream_lock:
+            if self.is_recording or self._monitor_stream is not None:
+                return
+            import sounddevice as sd
 
-        def callback(indata, frames, time_info, status):  # noqa: ANN001
-            mono = indata[:, 0] if indata.ndim == 2 else indata
-            with self._lock:
-                self._push_recent(mono)
-            self._level = float(np.sqrt(np.mean(np.square(indata))))
-            self._peak = float(np.max(np.abs(indata))) if indata.size else 0.0
+            def callback(indata, frames, time_info, status):  # noqa: ANN001
+                mono = indata[:, 0] if indata.ndim == 2 else indata
+                with self._lock:
+                    self._push_recent(mono)
+                self._level = float(np.sqrt(np.mean(np.square(indata))))
+                self._peak = float(np.max(np.abs(indata))) if indata.size else 0.0
 
-        self._monitor_stream = sd.InputStream(
-            samplerate=self.samplerate, channels=1, device=device, callback=callback
-        )
-        self._monitor_stream.start()
+            self._monitor_stream = sd.InputStream(
+                samplerate=self.samplerate, channels=1, device=device, callback=callback
+            )
+            self._monitor_stream.start()
 
     def stop_monitor(self) -> None:
+        with self._stream_lock:
+            self._stop_monitor_unlocked()
+
+    def _stop_monitor_unlocked(self) -> None:
         if self._monitor_stream is not None:
             try:
                 self._monitor_stream.stop()
@@ -108,30 +114,31 @@ class AudioEngine:
 
         import sounddevice as sd
 
-        if not self._guide_playing:
-            self.stop_playback()
-        self.stop_monitor()
-        ch = channels or self.channels
-        self._frames = []
-        self._recent = np.zeros(0, dtype="float32")
-        self._level = 0.0
-        self._peak = 0.0
+        with self._stream_lock:
+            if not self._guide_playing:
+                self._stop_playback_unlocked()
+            self._stop_monitor_unlocked()
+            ch = channels or self.channels
+            self._frames = []
+            self._recent = np.zeros(0, dtype="float32")
+            self._level = 0.0
+            self._peak = 0.0
 
-        def callback(indata, frames, time_info, status):  # noqa: ANN001
-            mono = indata[:, 0] if indata.ndim == 2 else indata
-            with self._lock:
-                self._frames.append(indata.copy())
-                self._push_recent(mono)
-            self._level = float(np.sqrt(np.mean(np.square(indata))))
-            self._peak = float(np.max(np.abs(indata))) if indata.size else 0.0
+            def callback(indata, frames, time_info, status):  # noqa: ANN001
+                mono = indata[:, 0] if indata.ndim == 2 else indata
+                with self._lock:
+                    self._frames.append(indata.copy())
+                    self._push_recent(mono)
+                self._level = float(np.sqrt(np.mean(np.square(indata))))
+                self._peak = float(np.max(np.abs(indata))) if indata.size else 0.0
 
-        self._stream = sd.InputStream(
-            samplerate=self.samplerate,
-            channels=ch,
-            device=device,
-            callback=callback,
-        )
-        self._stream.start()
+            self._stream = sd.InputStream(
+                samplerate=self.samplerate,
+                channels=ch,
+                device=device,
+                callback=callback,
+            )
+            self._stream.start()
 
     def stop_recording(self) -> np.ndarray:
         if not self.is_recording:
@@ -266,6 +273,10 @@ class AudioEngine:
         self._guide_playing = False
 
     def stop_playback(self) -> None:
+        with self._stream_lock:
+            self._stop_playback_unlocked()
+
+    def _stop_playback_unlocked(self) -> None:
         import sounddevice as sd
 
         self._guide_playing = False

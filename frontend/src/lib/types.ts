@@ -88,6 +88,23 @@ export interface FormantFrame {
   env_db: number[];
 }
 
+export interface PitchState {
+  hz: number | null;
+  note?: string;
+  octave?: number;
+  cents?: number;
+}
+
+export interface LiveFrame {
+  rms: number;
+  peak: number;
+  playing: boolean;
+  freqs: number[];
+  db: number[];
+  pitch: PitchState;
+  formant: FormantFrame | null;
+}
+
 export interface PyApi {
   list_devices(): Promise<{ inputs: Device[]; outputs: Device[] }>;
   set_output_device(index: number | null): Promise<void>;
@@ -99,7 +116,8 @@ export interface PyApi {
   get_meter(): Promise<MeterState>;
   get_spectrum(): Promise<{ freqs: number[]; db: number[] }>;
   get_formants(maxFormant?: number): Promise<FormantFrame>;
-  get_pitch(): Promise<{ hz: number | null; note?: string; octave?: number; cents?: number }>;
+  get_live_frame(includeFormants?: boolean, maxFormant?: number): Promise<LiveFrame>;
+  get_pitch(): Promise<PitchState>;
   start_monitor(inputIndex: number | null): Promise<void>;
   stop_monitor(): Promise<void>;
   play(loop: boolean, start?: number, end?: number | null, speed?: number): Promise<void>;

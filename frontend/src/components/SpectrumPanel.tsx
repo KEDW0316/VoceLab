@@ -8,20 +8,37 @@ import { SpectrumView, type PinnedFormants } from "./SpectrumView";
 
 interface Props {
   inputIdx: number | null;
+  devicesLoaded: boolean;
   recording: boolean;
+  freqs: number[];
+  db: number[];
+  formant: FormantFrame | null;
+  showFormants: boolean;
+  tractCeiling: 5000 | 5500;
+  frozen: boolean;
+  onShowFormantsChange: (v: boolean) => void;
+  onTractCeilingChange: (v: 5000 | 5500) => void;
+  onFrozenChange: (v: boolean) => void;
 }
 
 const TILTS = [0, 3, 4.5] as const;
 
-export function SpectrumPanel({ inputIdx, recording }: Props) {
+export function SpectrumPanel({
+  inputIdx,
+  devicesLoaded,
+  recording,
+  freqs,
+  db,
+  formant,
+  showFormants,
+  tractCeiling,
+  frozen,
+  onShowFormantsChange,
+  onTractCeilingChange,
+  onFrozenChange,
+}: Props) {
   const { t } = useI18n();
-  const [frozen, setFrozen] = useState(false);
-  const [showFormants, setShowFormants] = useState(() => loadPref("spec.formants") !== "0");
-  const [tractCeiling, setTractCeiling] = useState<5000 | 5500>(() =>
-    loadPref("spec.tract") === "5500" ? 5500 : 5000
-  );
   const [pinned, setPinned] = useState<PinnedFormants | null>(null);
-
   const [showPeak, setShowPeak] = useState(() => loadPref("spec.peak") !== "0");
   const [tilt, setTilt] = useState<number>(() => {
     const raw = loadPref("spec.tilt");
@@ -30,20 +47,13 @@ export function SpectrumPanel({ inputIdx, recording }: Props) {
     return TILTS.includes(v as 0 | 3 | 4.5) ? v : 3;
   });
   const [peakResetSeq, setPeakResetSeq] = useState(0);
-  const [spec, setSpec] = useState<{ freqs: number[]; db: number[] }>({ freqs: [], db: [] });
-  const [formant, setFormant] = useState<FormantFrame | null>(null);
   const lastValidFormantRef = useRef<{ f1: number | null; f2: number | null }>({ f1: null, f2: null });
 
-  const specTimer = useRef<number | null>(null);
-  const formantTimer = useRef<number | null>(null);
-
   useEffect(() => {
-    savePref("spec.formants", showFormants ? "1" : "0");
-  }, [showFormants]);
-
-  useEffect(() => {
-    savePref("spec.tract", String(tractCeiling));
-  }, [tractCeiling]);
+    if (formant && (formant.f1 != null || formant.f2 != null)) {
+      lastValidFormantRef.current = { f1: formant.f1, f2: formant.f2 };
+    }
+  }, [formant]);
 
   useEffect(() => {
     savePref("spec.peak", showPeak ? "1" : "0");
@@ -53,47 +63,19 @@ export function SpectrumPanel({ inputIdx, recording }: Props) {
     savePref("spec.tilt", String(tilt));
   }, [tilt]);
 
+  // 장치 목록이 확정된 뒤에만 모니터 스트림을 열어 초기 이중 오픈/클로즈 경합 방지
   useEffect(() => {
-    if (!recording) {
-      api.start_monitor(inputIdx);
-      return () => {
-        api.stop_monitor();
-      };
-    }
-  }, [recording, inputIdx]);
-
-  // RTA 스펙트럼 폴링 (~24fps)
-  useEffect(() => {
-    if (frozen) {
-      if (specTimer.current) window.clearInterval(specTimer.current);
-      return;
-    }
-    specTimer.current = window.setInterval(async () => {
-      const s = await api.get_spectrum();
-      if (s.freqs.length > 1) setSpec(s);
-    }, 42);
+    if (!devicesLoaded || recording) return;
+    let active = true;
+    (async () => {
+      await api.stop_monitor();
+      if (active) await api.start_monitor(inputIdx);
+    })();
     return () => {
-      if (specTimer.current) window.clearInterval(specTimer.current);
+      active = false;
+      api.stop_monitor();
     };
-  }, [frozen]);
-
-  // 포먼트 & 성도 공명 포락선 폴링 (켜져 있을 때만 ~13fps)
-  useEffect(() => {
-    if (frozen || !showFormants) {
-      if (formantTimer.current) window.clearInterval(formantTimer.current);
-      return;
-    }
-    formantTimer.current = window.setInterval(async () => {
-      const f = await api.get_formants(tractCeiling);
-      setFormant(f);
-      if (f.f1 != null || f.f2 != null) {
-        lastValidFormantRef.current = { f1: f.f1, f2: f.f2 };
-      }
-    }, 75);
-    return () => {
-      if (formantTimer.current) window.clearInterval(formantTimer.current);
-    };
-  }, [frozen, showFormants, tractCeiling]);
+  }, [devicesLoaded, recording, inputIdx]);
 
   const cycleTilt = () => {
     const idx = TILTS.indexOf(tilt as 0 | 3 | 4.5);
@@ -125,7 +107,6 @@ export function SpectrumPanel({ inputIdx, recording }: Props) {
             <Activity className="h-3.5 w-3.5 text-primary" /> {t("panel.spectrum")}
           </div>
 
-          {/* 실시간 배음-포먼트 동조 또는 속삭임 스캔 상태 배지 */}
           {activeTuning && (
             <span className="num flex items-center gap-1 rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
               <Sparkles className="h-2.5 w-2.5" />
@@ -140,9 +121,8 @@ export function SpectrumPanel({ inputIdx, recording }: Props) {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* 포먼트 찾기 ON/OFF */}
           <button
-            onClick={() => setShowFormants((v) => !v)}
+            onClick={() => onShowFormantsChange(!showFormants)}
             className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
               showFormants
                 ? "border-pink-400/50 bg-pink-500/15 text-pink-300"
@@ -154,11 +134,10 @@ export function SpectrumPanel({ inputIdx, recording }: Props) {
             {t("spectrum.formant")}
           </button>
 
-          {/* 성도 기준(남성 5.0kHz / 여성 5.5kHz) + 포먼트 고정 핀 */}
           {showFormants && (
             <>
               <button
-                onClick={() => setTractCeiling((c) => (c === 5000 ? 5500 : 5000))}
+                onClick={() => onTractCeilingChange(tractCeiling === 5000 ? 5500 : 5000)}
                 className="rounded-md border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
                 title={t("spectrum.tract.title")}
               >
@@ -180,7 +159,6 @@ export function SpectrumPanel({ inputIdx, recording }: Props) {
             </>
           )}
 
-          {/* 기울기 보정 */}
           <button
             onClick={cycleTilt}
             className="num flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
@@ -190,7 +168,6 @@ export function SpectrumPanel({ inputIdx, recording }: Props) {
             {tilt === 0 ? "Flat" : `+${tilt}dB/oct`}
           </button>
 
-          {/* 피크 홀드 토글 + 리셋 */}
           <button
             onClick={() => setShowPeak((v) => !v)}
             className={`rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
@@ -213,9 +190,8 @@ export function SpectrumPanel({ inputIdx, recording }: Props) {
             </button>
           )}
 
-          {/* 프리즈 */}
           <button
-            onClick={() => setFrozen((f) => !f)}
+            onClick={() => onFrozenChange(!frozen)}
             className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
               frozen
                 ? "border-primary/50 bg-primary/15 text-primary"
@@ -231,8 +207,8 @@ export function SpectrumPanel({ inputIdx, recording }: Props) {
 
       <div className="relative min-h-0 flex-1">
         <SpectrumView
-          freqs={spec.freqs}
-          db={spec.db}
+          freqs={freqs}
+          db={db}
           formant={formant}
           showFormants={showFormants}
           pinned={pinned}

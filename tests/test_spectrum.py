@@ -166,4 +166,13 @@ def test_detect_formants_live_voiced_and_whisper():
     silent = detect_formants_live(np.zeros(4096, dtype="float32"), SR)
     assert silent["f1"] is None and silent["env_freqs"] == []
 
+    # 4) 통합 직렬 폴링 엔드포인트 get_live_frame 동작 검증
+    api = Api()
+    api.engine._push_recent(sig)
+    frame = api.get_live_frame(include_formants=True, max_formant=5000.0)
+    assert set(frame) >= {"rms", "peak", "playing", "freqs", "db", "pitch", "formant"}
+    assert frame["pitch"]["hz"] is not None
+    assert frame["formant"]["f1"] is not None
+
+
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AudioLines, Bookmark, Check, Star, X } from "lucide-react";
-import type { AnalysisResult, ScratchTake, SessionSummary } from "@/lib/types";
+import type { AnalysisResult, FormantFrame, PitchState, ScratchTake, SessionSummary } from "@/lib/types";
 import { api, whenBackendReady } from "@/lib/api";
 import { mockAnalysis } from "@/lib/mock";
 import { loadPref, savePref } from "@/lib/storage";
@@ -45,6 +45,15 @@ export default function App() {
 
   const [rms, setRms] = useState(0);
   const [peak, setPeak] = useState(0);
+  const [spec, setSpec] = useState<{ freqs: number[]; db: number[] }>({ freqs: [], db: [] });
+  const [pitch, setPitch] = useState<PitchState>({ hz: null });
+  const [formant, setFormant] = useState<FormantFrame | null>(null);
+  const [showFormants, setShowFormants] = useState(() => loadPref("spec.formants") !== "0");
+  const [tractCeiling, setTractCeiling] = useState<5000 | 5500>(() =>
+    loadPref("spec.tract") === "5500" ? 5500 : 5000
+  );
+  const [specFrozen, setSpecFrozen] = useState(false);
+
   const [elapsed, setElapsed] = useState(0);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [status, setStatus] = useState<Status>({ key: "st.idle" });
@@ -86,14 +95,52 @@ export default function App() {
     });
   }, [volume, muted, guideVolume, autoLevel]);
 
-  // 상시 입력 레벨 미터 폴링 (녹음 전 모니터 상태에서도 마이크 레벨 확인 가능)
   useEffect(() => {
-    const timer = window.setInterval(async () => {
-      const m = await api.get_meter();
-      setRms(m.rms);
-      setPeak(m.peak);
-    }, 65);
-    return () => window.clearInterval(timer);
+    savePref("spec.formants", showFormants ? "1" : "0");
+  }, [showFormants]);
+
+  useEffect(() => {
+    savePref("spec.tract", String(tractCeiling));
+  }, [tractCeiling]);
+
+  // 단일 직렬(await 완료 후 다음 예약) 실시간 프레임 폴러 — WebView2 다중 동시 IPC 충돌 방지
+  const liveOptsRef = useRef({ showFormants, tractCeiling, specFrozen });
+  liveOptsRef.current = { showFormants, tractCeiling, specFrozen };
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer: number | null = null;
+
+    const loopPoll = async () => {
+      await whenBackendReady();
+      while (!cancelled) {
+        try {
+          const { showFormants: sf, tractCeiling: tc, specFrozen: frz } = liveOptsRef.current;
+          const frame = await api.get_live_frame(sf && !frz, tc);
+          if (cancelled) break;
+          setRms(frame.rms);
+          setPeak(frame.peak);
+          setPitch(frame.pitch);
+          if (!frz) {
+            if (frame.freqs.length > 1) {
+              setSpec({ freqs: frame.freqs, db: frame.db });
+            }
+            if (sf) setFormant(frame.formant);
+          }
+        } catch {
+          /* ignore transient IPC error */
+        }
+        await new Promise<void>((res) => {
+          timer = window.setTimeout(res, 60);
+        });
+      }
+    };
+
+    loopPoll();
+    return () => {
+      cancelled = true;
+      if (timer != null) window.clearTimeout(timer);
+    };
   }, []);
 
   // 초기 로드
@@ -466,10 +513,23 @@ export default function App() {
           </div>
 
           {/* 프로 오디오급 연속 RTA 스펙트럼 */}
-          <SpectrumPanel inputIdx={devices.inputIdx} recording={recording} />
+          <SpectrumPanel
+            inputIdx={devices.inputIdx}
+            devicesLoaded={devices.loaded}
+            recording={recording}
+            freqs={spec.freqs}
+            db={spec.db}
+            formant={formant}
+            showFormants={showFormants}
+            tractCeiling={tractCeiling}
+            frozen={specFrozen}
+            onShowFormantsChange={setShowFormants}
+            onTractCeilingChange={setTractCeiling}
+            onFrozenChange={setSpecFrozen}
+          />
 
           {/* 하단 스튜디오 음정 + 센트 바 튜너 */}
-          <PitchView />
+          <PitchView pitch={pitch} />
         </div>
 
         {/* 우측 — 녹음/볼륨/배속 컨트롤 · 스케일 연습 · 임시 테이크 & 즐겨찾기 보관함 */}

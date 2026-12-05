@@ -5,7 +5,13 @@ UI·분석 양쪽에서 재사용하며 단위 테스트가 쉽도록 분리한�
 
 from __future__ import annotations
 
+import threading
+
 import numpy as np
+
+# Praat(parselmouth) C++ 엔진은 내부 전역 상태(Melder 등)를 공유해 멀티스레드 동시 호출 시
+# 프로세스가 비정상 종료(exit 1)될 수 있으므로 모든 parselmouth 호출을 단일 락으로 직렬화한다.
+PRAAT_LOCK = threading.Lock()
 
 
 def envelope_downsample(
@@ -484,27 +490,27 @@ def detect_formants_live(
         import parselmouth as pm
         from parselmouth.praat import call
 
-        snd = pm.Sound(tail, sampling_frequency=samplerate)
-        # 1) 유성 여부 및 F0 확인 (무성 속삭임이면 voiced=False, f0=None)
-        pitch = snd.to_pitch(0.01, 65.0, 1000.0)
-        pf = pitch.selected_array["frequency"]
-        v_frames = pf[pf > 0]
-        if v_frames.size > 0:
-            f0 = float(np.median(v_frames))
-            voiced = True
+        with PRAAT_LOCK:
+            snd = pm.Sound(tail, sampling_frequency=samplerate)
+            # 1) 유성 여부 및 F0 확인 (무성 속삭임이면 voiced=False, f0=None)
+            pitch = snd.to_pitch(0.01, 65.0, 1000.0)
+            pf = pitch.selected_array["frequency"]
+            v_frames = pf[pf > 0]
+            if v_frames.size > 0:
+                f0 = float(np.median(v_frames))
+                voiced = True
 
-        # 2) Praat Burg LPC로 F1~F3 중앙값 및 대역폭 검증
-        fm = call(snd, "To Formant (burg)", 0.015, 5, ceiling, 0.025, 50.0)
-        vals: list[float | None] = []
-        bws: list[float | None] = []
-        for idx in (1, 2, 3):
-            v = call(fm, "Get quantile", idx, 0, 0, "Hertz", 0.5)
-            # 중앙 시점 대역폭 확인 (지나치게 넓은 잡음 극점 걸러내기)
-            bw = call(fm, "Get bandwidth at time", idx, snd.duration * 0.5, "Hertz", "Linear")
-            v_ok = None if (v is None or np.isnan(v) or np.isinf(v)) else float(v)
-            bw_ok = None if (bw is None or np.isnan(bw) or np.isinf(bw)) else float(bw)
-            vals.append(v_ok)
-            bws.append(bw_ok)
+            # 2) Praat Burg LPC로 F1~F3 중앙값 및 대역폭 검증
+            fm = call(snd, "To Formant (burg)", 0.015, 5, ceiling, 0.025, 50.0)
+            vals: list[float | None] = []
+            bws: list[float | None] = []
+            for idx in (1, 2, 3):
+                v = call(fm, "Get quantile", idx, 0, 0, "Hertz", 0.5)
+                bw = call(fm, "Get bandwidth at time", idx, snd.duration * 0.5, "Hertz", "Linear")
+                v_ok = None if (v is None or np.isnan(v) or np.isinf(v)) else float(v)
+                bw_ok = None if (bw is None or np.isnan(bw) or np.isinf(bw)) else float(bw)
+                vals.append(v_ok)
+                bws.append(bw_ok)
 
         # 생리학적 보컬 포먼트 범위 및 대역폭 필터링
         if vals[0] and 180.0 <= vals[0] <= 1250.0 and (bws[0] is None or bws[0] < 550.0):

@@ -63,6 +63,19 @@ const mockApi: PyApi = {
   async get_formants() {
     return mock.mockFormants();
   },
+  async get_live_frame(includeFormants = true) {
+    const sp = mock.mockSpectrum();
+    const rms = 0.1 + Math.random() * 0.12;
+    return {
+      rms,
+      peak: Math.min(0.95, rms * 1.9),
+      playing: false,
+      freqs: sp.freqs,
+      db: sp.db,
+      pitch: { hz: 220.5, note: "A", octave: 3, cents: 4 },
+      formant: includeFormants ? mock.mockFormants() : null,
+    };
+  },
   async get_pitch() {
     return { hz: 220.5, note: "A", octave: 3, cents: 4 };
   },
@@ -180,8 +193,11 @@ const mockApi: PyApi = {
   },
 };
 
+// pywebview 6.x는 초기 로드 시 빈 객체 window.pywebview.api = {} 를 먼저 주입한 뒤
+// 'pywebviewready' 시점에 실제 메서드들을 채운다. 따라서 메서드 함수 존재 여부로 판별한다.
 export const isBackendReady = () =>
-  typeof window !== "undefined" && !!window.pywebview?.api;
+  typeof window !== "undefined" &&
+  typeof (window.pywebview?.api as Partial<PyApi> | undefined)?.list_devices === "function";
 
 let _readyPromise: Promise<boolean> | null = null;
 export function whenBackendReady(timeoutMs = 2000): Promise<boolean> {
@@ -196,21 +212,44 @@ export function whenBackendReady(timeoutMs = 2000): Promise<boolean> {
       window.removeEventListener("pywebviewready", onReady);
       resolve(v);
     };
-    const onReady = () => finish(true);
-    window.addEventListener("pywebviewready", onReady, { once: true });
+    const onReady = () => {
+      if (isBackendReady()) finish(true);
+    };
+    window.addEventListener("pywebviewready", onReady);
     const start = Date.now();
     const poll = window.setInterval(() => {
       if (isBackendReady()) finish(true);
       else if (Date.now() - start > timeoutMs) finish(false);
-    }, 100);
+    }, 50);
   });
   return _readyPromise;
 }
 
 export const api: PyApi = new Proxy({} as PyApi, {
-  get(_t, prop: string) {
-    const real = window.pywebview?.api as PyApi | undefined;
-    const target = (real ?? mockApi) as unknown as Record<string, unknown>;
-    return target[prop];
+  get(_t, prop: string | symbol) {
+    if (typeof prop !== "string" || prop === "then") return undefined;
+    return async (...args: unknown[]) => {
+      const getRealFn = () => {
+        const apiObj = window.pywebview?.api as unknown as Record<string, unknown> | undefined;
+        const fn = apiObj?.[prop];
+        return typeof fn === "function" ? fn.bind(apiObj) : null;
+      };
+
+      let realFn = getRealFn();
+      if (!realFn && typeof window !== "undefined" && "pywebview" in window) {
+        // pywebview 호스트 안이지만 아직 'pywebviewready' 전인 짧은 구간 → 준비 완료까지 대기
+        await whenBackendReady();
+        realFn = getRealFn();
+      }
+      if (realFn) {
+        return realFn(...args);
+      }
+
+      const fallback = (mockApi as unknown as Record<string, unknown>)[prop];
+      if (typeof fallback === "function") {
+        return (fallback as (...a: unknown[]) => unknown)(...args);
+      }
+      return undefined;
+    };
   },
 });

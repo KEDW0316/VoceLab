@@ -88,6 +88,18 @@ export function freqToNoteLabel(hz: number, lang: Lang): string {
   return `${note}${octave}`;
 }
 
+// 짧은 음이름 표기 (포먼트 배지용: ko="3옥 파#", en="F#5")
+export function freqToShortNote(hz: number, lang: Lang): string {
+  if (!(hz > 20)) return "";
+  const midi = Math.round(69 + 12 * Math.log2(hz / 440));
+  const note = NOTE_NAMES[((midi % 12) + 12) % 12];
+  const octave = Math.floor(midi / 12) - 1;
+  if (lang === "ko") {
+    return `${octave - 2}옥 ${KO_NOTE[note] ?? note}`;
+  }
+  return `${note}${octave}`;
+}
+
 export function solfegeTokens(solfege: string, lang: Lang): string[] {
   const toks = solfege.split(" ").filter(Boolean);
   if (lang === "ko") return toks;

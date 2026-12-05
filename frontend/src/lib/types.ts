@@ -76,6 +76,18 @@ export interface VolumeState {
   auto_level: boolean;
 }
 
+export interface FormantFrame {
+  f1: number | null;
+  f2: number | null;
+  f3: number | null;
+  f0: number | null;
+  voiced: boolean;
+  tuning: string | null;
+  tuning_harmonic: number | null;
+  env_freqs: number[];
+  env_db: number[];
+}
+
 export interface PyApi {
   list_devices(): Promise<{ inputs: Device[]; outputs: Device[] }>;
   set_output_device(index: number | null): Promise<void>;
@@ -86,6 +98,7 @@ export interface PyApi {
   get_level(): Promise<number>;
   get_meter(): Promise<MeterState>;
   get_spectrum(): Promise<{ freqs: number[]; db: number[] }>;
+  get_formants(maxFormant?: number): Promise<FormantFrame>;
   get_pitch(): Promise<{ hz: number | null; note?: string; octave?: number; cents?: number }>;
   start_monitor(inputIndex: number | null): Promise<void>;
   stop_monitor(): Promise<void>;

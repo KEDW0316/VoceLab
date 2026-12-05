@@ -97,11 +97,11 @@ const DICT: Record<string, { ko: string; en: string }> = {
   "panel.library": { ko: "테이크 & 보관함", en: "Takes & Library" },
   "panel.scales": { ko: "스케일 연습", en: "Scale Practice" },
 
-  // Pro Spectrum
+  // Pro Spectrum & Formant Finder
   "spectrum.freeze": { ko: "프리즈", en: "Freeze" },
   "spectrum.resume": { ko: "재개", en: "Live" },
   "spectrum.frozen": { ko: "프리즈됨", en: "Frozen" },
-  "spectrum.freeze.title": { ko: "현재 스펙트럼 곡선을 고정해 자세히 확인", en: "Freeze current RTA curve" },
+  "spectrum.freeze.title": { ko: "현재 스펙트럼과 포먼트를 멈춰서 자세히 확인", en: "Freeze current RTA & formant curve" },
   "spectrum.peakHold": { ko: "피크 홀드", en: "Peak" },
   "spectrum.peakHold.title": { ko: "배음·포먼트 최고치 잔상 표시 토글", en: "Toggle peak-hold trace" },
   "spectrum.peakReset": { ko: "피크 초기화", en: "Reset peaks" },
@@ -109,6 +109,25 @@ const DICT: Record<string, { ko: string; en: string }> = {
     ko: "스펙트럼 기울기 보정 (보컬 고역 배음·링 대역을 보기 쉽게 보정, 업계 표준 +3/+4.5 dB/oct)",
     en: "Spectral tilt (industry-standard +3/+4.5 dB/oct slope for clear high-frequency harmonics)",
   },
+  "spectrum.formant": { ko: "포먼트", en: "Formants" },
+  "spectrum.formant.title": {
+    ko: "성도 공명 곡선(LPC)과 F1·F2·F3 위치, 배음 동조(Formant Tuning)를 실시간으로 찾습니다. 속삭임('하/호/히')으로 성도 스캔도 가능!",
+    en: "Track vocal-tract LPC curve, F1–F3 positions, and harmonic-formant tuning. Also works on whispered vowels!",
+  },
+  "spectrum.tract.male": { ko: "남성 성도", en: "Male tract" },
+  "spectrum.tract.female": { ko: "여성 성도", en: "Female tract" },
+  "spectrum.tract.title": {
+    ko: "성도 길이 기준 포먼트 탐색 상한 전환 (남성 5.0 kHz / 여성 5.5 kHz)",
+    en: "Switch vocal-tract ceiling for accurate F1–F3 separation (5.0 kHz / 5.5 kHz)",
+  },
+  "spectrum.pin": { ko: "포먼트 고정", en: "Pin F1/F2" },
+  "spectrum.unpin": { ko: "고정 해제", en: "Unpin" },
+  "spectrum.pin.title": {
+    ko: "현재 감지된 F1·F2 위치를 기준 점선으로 고정해 스케일/고음 발성 중 모음 공명 유지 여부를 비교합니다.",
+    en: "Pin current F1 & F2 as target lines to check vowel/resonance stability while singing.",
+  },
+  "spectrum.whisper": { ko: "속삭임 스캔", en: "Whisper scan" },
+  "spectrum.tuning": { ko: "{pair} 동조", en: "{pair} tuned" },
   "spectrum.zone.low": { ko: "기본음(저역)", en: "Fundamental" },
   "spectrum.zone.vowel": { ko: "모음·두께", en: "Vowel / Body" },
   "spectrum.zone.ring": { ko: "성악 링·선명도", en: "Ring / Presence" },

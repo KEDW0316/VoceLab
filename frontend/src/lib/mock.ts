@@ -1,4 +1,4 @@
-import type { AnalysisResult, Device, Metric, Scale, ScratchTake, SessionSummary } from "./types";
+import type { AnalysisResult, Device, FormantFrame, Metric, Scale, ScratchTake, SessionSummary } from "./types";
 
 const BETTER: Record<string, "high" | "low" | null> = {
   cpps: "high", hnr: "high", jitter: "low", shimmer: "low",
@@ -105,6 +105,40 @@ export function mockSpectrum(n = 360): { freqs: number[]; db: number[] } {
     db.push(Math.max(-96, Math.min(0, Math.round(val * 10) / 10)));
   }
   return { freqs, db };
+}
+
+export function mockFormants(): FormantFrame {
+  const fmin = 80, fmax = 5000, n = 120;
+  const f0 = 220;
+  const formants = [
+    [680, 12, 160],
+    [1180, 9, 240],
+    [2950, 11, 380],
+    [4200, 4, 600],
+  ];
+  const env_freqs: number[] = [];
+  const env_db: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const f = fmin * Math.pow(fmax / fmin, i / (n - 1));
+    let env = -22 - 5.5 * Math.log2(Math.max(0.5, f / f0));
+    for (const [fc, gain, bw] of formants) {
+      const d = (f - fc) / bw;
+      env += gain * Math.exp(-0.5 * d * d);
+    }
+    env_freqs.push(Math.round(f * 10) / 10);
+    env_db.push(Math.round(env * 10) / 10);
+  }
+  return {
+    f1: 682,
+    f2: 1184,
+    f3: 2945,
+    f0: 220,
+    voiced: true,
+    tuning: "F1≈H3",
+    tuning_harmonic: 3,
+    env_freqs,
+    env_db,
+  };
 }
 
 export const mockAnalysis: AnalysisResult = {

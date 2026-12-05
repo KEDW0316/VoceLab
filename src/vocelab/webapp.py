@@ -19,7 +19,12 @@ from vocelab.analysis.metrics import VoiceMetrics, to_mono_f64
 from vocelab.analysis.rating import direction, rate
 from vocelab.analysis.references import reference_for
 from vocelab.audio import AudioEngine, input_devices, output_devices
-from vocelab.dsp import representative_window, spectrum, time_stretch
+from vocelab.dsp import (
+    detect_formants_live,
+    representative_window,
+    spectrum,
+    time_stretch,
+)
 from vocelab.scales import SCALES, get_scale
 from vocelab.sessions import SessionStore
 from vocelab.synth import (
@@ -445,6 +450,14 @@ class Api:
         """고해상도 실시간 RTA 스펙트럼."""
         freqs, db = spectrum(self.engine.recent_samples(), self.engine.samplerate)
         return {"freqs": freqs, "db": db}
+
+    def get_formants(self, max_formant: float = 5000.0) -> dict:
+        """실시간 포먼트(F1~F3), 성도 공명 포락선(LPC), 배음 동조 상태를 반환."""
+        return detect_formants_live(
+            self.engine.recent_samples(),
+            self.engine.samplerate,
+            max_formant=float(max_formant),
+        )
 
     def get_pitch(self) -> dict:
         """실시간 음정 — Praat(Parselmouth) 자기상관 피치로 F0 추정 후 노트/옥타브/센트."""

@@ -329,3 +329,208 @@ def _longest_true_run(mask: np.ndarray) -> tuple[int, int]:
         else:
             cur_len = 0
     return best_start, best_len
+
+
+# --- 실시간 포먼트 찾기 & 성도 공명 포락선(LPC) · 배음 동조 분석 ---------------
+
+
+def lpc_envelope(
+    mono: np.ndarray,
+    samplerate: int,
+    *,
+    max_freq: float = 5200.0,
+    n_out: int = 120,
+    order: int = 12,
+    floor_db: float = -100.0,
+) -> tuple[list[float], list[float]]:
+    """최근 오디오 프레임에서 성도 공명 곡선(LPC Spectral Envelope)을 추출한다.
+
+    11kHz 대역으로 다운샘플 후 전극(all-pole) LPC 모델을 풀어 배음 빗살을 제거한
+    부드러운 성도 포먼트 포락선을 절대 dBFS 스케일에 맞춰 반환한다.
+    """
+    from scipy.linalg import solve_toeplitz
+    from scipy.signal import resample_poly
+
+    x = np.asarray(mono, dtype=np.float64)
+    if x.size < 1024:
+        return [], []
+
+    n_win = min(8192, x.size)
+    seg = x[-n_win:] - np.mean(x[-n_win:])
+    rms = float(np.sqrt(np.mean(seg * seg)))
+    if rms < 0.002:
+        return [], []
+
+    # 44.1kHz → ~11.025kHz (Nyquist ~5.5kHz) 다운샘플해 F1~F5 대역에 LPC 차수를 집중
+    decim = max(1, int(round(samplerate / 11025.0)))
+    ds = resample_poly(seg, 1, decim) if decim > 1 else seg
+    fs_ds = samplerate / decim
+    if ds.size <= order + 8:
+        return [], []
+
+    # 프리엠퍼시스(+6dB/oct)로 고역 포먼트(F2, F3) 해상도를 확보한 뒤 마지막에 기울기 복원
+    pre = np.append(ds[0], ds[1:] - 0.95 * ds[:-1]) * np.hanning(ds.size)
+    r_ac = np.correlate(pre, pre, mode="full")[pre.size - 1 : pre.size + order]
+    if r_ac[0] <= 1e-12:
+        return [], []
+    # 수치 안정성을 위한 미세 대각 로딩
+    r_ac[0] *= 1.0001
+    try:
+        coeffs = solve_toeplitz(r_ac[:-1], r_ac[1:])
+    except Exception:  # noqa: BLE001
+        return [], []
+
+    a = np.concatenate([[1.0], -coeffs])
+    nyq = min(max_freq, fs_ds * 0.48)
+    if nyq <= 120.0:
+        return [], []
+
+    target_f = np.logspace(np.log10(80.0), np.log10(nyq), n_out)
+    # 주파수 응답 1 / |A(e^{-j w})| 및 프리엠퍼시스 역보정 |1 - 0.95 e^{-j w}|^{-1}
+    w = 2.0 * np.pi * target_f / fs_ds
+    k_idx = np.arange(a.size)[:, None]
+    denom = np.abs(np.sum(a[:, None] * np.exp(-1j * k_idx * w), axis=0)) + 1e-9
+    de_emph = np.abs(1.0 - 0.95 * np.exp(-1j * w)) + 0.05
+    raw_db = 20.0 * np.log10(1.0 / (denom * de_emph) + 1e-12)
+
+    # 실제 FFT 스펙트럼의 상위 배음 피크 높이에 포락선 레벨을 정합
+    fft_mag = np.abs(np.fft.rfft(seg * np.hanning(n_win), n=8192))
+    fft_f = np.fft.rfftfreq(8192, d=1.0 / samplerate)
+    fft_db = 20.0 * np.log10(fft_mag / (n_win / 4.0) + 1e-12)
+    band = (fft_f >= 120.0) & (fft_f <= nyq)
+    if band.any():
+        ref_rta = np.interp(target_f, fft_f[band], fft_db[band])
+        offset = float(np.percentile(ref_rta - raw_db, 90))
+        env_db = np.clip(raw_db + offset, floor_db, 6.0)
+    else:
+        env_db = np.clip(raw_db, floor_db, 6.0)
+
+    return [round(float(f), 1) for f in target_f], [round(float(v), 2) for v in env_db]
+
+
+def harmonic_formant_tuning(
+    f0: float | None,
+    f1: float | None,
+    f2: float | None,
+    tolerance_semitones: float = 1.6,
+) -> tuple[str | None, int | None]:
+    """보컬 음향학(Formant Tuning): 배음(H1~H5)과 포먼트(F1, F2)의 동조 여부 판별.
+
+    F1 ≈ H1(우프/두성 동조), F1 ≈ H2(벨팅/오픈 체스트 증폭), F2 ≈ H3/H4(세컨드 브릿지/링 동조) 등
+    가장 가깝게 맞물린 쌍이 tolerance_semitones 이내이면 ('F1≈H2', 2) 형태로 반환한다.
+    """
+    if not f0 or f0 < 65.0:
+        return None, None
+
+    best_label: str | None = None
+    best_h: int | None = None
+    best_dist = tolerance_semitones
+
+    candidates: list[tuple[str, float, tuple[int, ...]]] = []
+    if f1 and 180.0 <= f1 <= 1300.0:
+        candidates.append(("F1", f1, (1, 2, 3)))
+    if f2 and 600.0 <= f2 <= 3200.0:
+        candidates.append(("F2", f2, (2, 3, 4, 5)))
+
+    for fname, fval, harmonics in candidates:
+        for h in harmonics:
+            hf = f0 * h
+            dist = abs(12.0 * np.log2(fval / hf))
+            if dist <= best_dist:
+                best_dist = dist
+                best_label = f"{fname}≈H{h}"
+                best_h = h
+
+    return best_label, best_h
+
+
+def detect_formants_live(
+    mono: np.ndarray,
+    samplerate: int,
+    *,
+    max_formant: float = 5000.0,
+    rms_gate: float = 0.0025,
+) -> dict:
+    """실시간 오디오(유성 발성 및 무성 속삭임 모두 지원)에서 F1·F2·F3와 공명 포락선을 추출한다.
+
+    max_formant: 성도 길이 기준 포먼트 상한 (남성 평균 ~5000Hz, 여성 평균 ~5500Hz).
+    """
+    x = np.asarray(mono, dtype=np.float64)
+    empty = {
+        "f1": None,
+        "f2": None,
+        "f3": None,
+        "f0": None,
+        "voiced": False,
+        "tuning": None,
+        "tuning_harmonic": None,
+        "env_freqs": [],
+        "env_db": [],
+    }
+    if x.size < int(samplerate * 0.06):
+        return empty
+
+    tail = x[-min(x.size, int(samplerate * 0.16)) :]
+    tail = tail - np.mean(tail)
+    rms = float(np.sqrt(np.mean(tail * tail)))
+    if rms < rms_gate:
+        return empty
+
+    f1 = f2 = f3 = f0 = None
+    voiced = False
+    ceiling = float(np.clip(max_formant, 4200.0, 6200.0))
+
+    try:
+        import parselmouth as pm
+        from parselmouth.praat import call
+
+        snd = pm.Sound(tail, sampling_frequency=samplerate)
+        # 1) 유성 여부 및 F0 확인 (무성 속삭임이면 voiced=False, f0=None)
+        pitch = snd.to_pitch(0.01, 65.0, 1000.0)
+        pf = pitch.selected_array["frequency"]
+        v_frames = pf[pf > 0]
+        if v_frames.size > 0:
+            f0 = float(np.median(v_frames))
+            voiced = True
+
+        # 2) Praat Burg LPC로 F1~F3 중앙값 및 대역폭 검증
+        fm = call(snd, "To Formant (burg)", 0.015, 5, ceiling, 0.025, 50.0)
+        vals: list[float | None] = []
+        bws: list[float | None] = []
+        for idx in (1, 2, 3):
+            v = call(fm, "Get quantile", idx, 0, 0, "Hertz", 0.5)
+            # 중앙 시점 대역폭 확인 (지나치게 넓은 잡음 극점 걸러내기)
+            bw = call(fm, "Get bandwidth at time", idx, snd.duration * 0.5, "Hertz", "Linear")
+            v_ok = None if (v is None or np.isnan(v) or np.isinf(v)) else float(v)
+            bw_ok = None if (bw is None or np.isnan(bw) or np.isinf(bw)) else float(bw)
+            vals.append(v_ok)
+            bws.append(bw_ok)
+
+        # 생리학적 보컬 포먼트 범위 및 대역폭 필터링
+        if vals[0] and 180.0 <= vals[0] <= 1250.0 and (bws[0] is None or bws[0] < 550.0):
+            f1 = round(vals[0], 1)
+        if vals[1] and 550.0 <= vals[1] <= 3300.0 and (bws[1] is None or bws[1] < 650.0):
+            if f1 is None or vals[1] > f1 + 140.0:
+                f2 = round(vals[1], 1)
+        if vals[2] and 1650.0 <= vals[2] <= 4600.0 and (bws[2] is None or bws[2] < 800.0):
+            if f2 is None or vals[2] > f2 + 220.0:
+                f3 = round(vals[2], 1)
+    except Exception:  # noqa: BLE001
+        pass
+
+    env_freqs, env_db = lpc_envelope(
+        tail, samplerate, max_freq=ceiling, order=12 if ceiling <= 5200 else 11
+    )
+    tuning, tuning_h = harmonic_formant_tuning(f0, f1, f2)
+
+    return {
+        "f1": f1,
+        "f2": f2,
+        "f3": f3,
+        "f0": round(f0, 1) if f0 else None,
+        "voiced": voiced,
+        "tuning": tuning,
+        "tuning_harmonic": tuning_h,
+        "env_freqs": env_freqs,
+        "env_db": env_db,
+    }

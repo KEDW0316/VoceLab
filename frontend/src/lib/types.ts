@@ -47,6 +47,7 @@ export interface SessionSummary {
   id: string;
   created_at: string;
   label: string;
+  memo?: string;
   favorite?: boolean;
   duration: number;
   cpps: number | null;
@@ -141,11 +142,19 @@ export interface PyApi {
   list_scratch(): Promise<ScratchTake[]>;
   load_scratch(scratchId: string): Promise<AnalysisResult | null>;
   delete_scratch(scratchId: string): Promise<boolean>;
-  save_take(label?: string, favorite?: boolean, scratchId?: string | null): Promise<SessionSummary | null>;
+  save_take(
+    label?: string,
+    favorite?: boolean,
+    scratchId?: string | null,
+    memo?: string
+  ): Promise<SessionSummary | null>;
   list_sessions(): Promise<SessionSummary[]>;
   get_session(id: string): Promise<AnalysisResult | null>;
   delete_session(id: string): Promise<boolean>;
   label_session(id: string, label: string): Promise<boolean>;
+  update_session_meta(id: string, label: string, memo: string): Promise<SessionSummary | null>;
   toggle_favorite(id: string): Promise<SessionSummary | null>;
   clear_unstarred_sessions(keepLabeled?: boolean): Promise<number>;
+  log_error(message: string): Promise<void>;
+  open_logs_dir(): Promise<string>;
 }

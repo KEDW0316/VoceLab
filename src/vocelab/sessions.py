@@ -31,6 +31,7 @@ class SessionStore:
         samplerate: int,
         label: str = "",
         favorite: bool = False,
+        memo: str = "",
     ) -> dict:
         """오디오 + 페이로드를 보관함 레코드로 저장하고 요약을 반환."""
         created = datetime.now()
@@ -46,6 +47,7 @@ class SessionStore:
             "id": sid,
             "created_at": created.isoformat(timespec="seconds"),
             "label": label.strip(),
+            "memo": memo.strip(),
             "favorite": bool(favorite),
             "samplerate": samplerate,
             "duration": payload.get("duration", 0.0),
@@ -89,14 +91,22 @@ class SessionStore:
         return np.asarray(data, dtype="float32"), int(sr)
 
     def set_label(self, sid: str, label: str) -> bool:
+        return self.update_meta(sid, label=label) is not None
+
+    def update_meta(
+        self, sid: str, label: str | None = None, memo: str | None = None
+    ) -> dict | None:
         doc = self.get(sid)
         if doc is None:
-            return False
-        doc["record"]["label"] = label.strip()
+            return None
+        if label is not None:
+            doc["record"]["label"] = label.strip()
+        if memo is not None:
+            doc["record"]["memo"] = memo.strip()
         (self.root / f"{self._safe(sid)}.json").write_text(
             json.dumps(doc, ensure_ascii=False), encoding="utf-8"
         )
-        return True
+        return self._summary(doc)
 
     def set_favorite(self, sid: str, favorite: bool) -> bool:
         doc = self.get(sid)
@@ -140,7 +150,9 @@ class SessionStore:
         for item in self.list():
             if item.get("favorite"):
                 continue
-            if keep_labeled and item.get("label", "").strip():
+            if keep_labeled and (
+                item.get("label", "").strip() or item.get("memo", "").strip()
+            ):
                 continue
             if self.delete(item["id"]):
                 removed += 1
@@ -155,6 +167,7 @@ class SessionStore:
     def _summary(doc: dict) -> dict:
         rec = dict(doc["record"])
         rec["label"] = rec.get("label", "")
+        rec["memo"] = rec.get("memo", "")
         rec["favorite"] = bool(rec.get("favorite", False))
         metrics = doc.get("payload", {}).get("metrics", [])
         cpps = next((m for m in metrics if m["key"] == "cpps"), None)

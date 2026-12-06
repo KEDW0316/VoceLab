@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vocelab"
-version = "0.1.0"
+version = "0.2.0"
 description = "보컬 트레이닝 보조 앱 — 오디오 인터페이스 녹음/모니터링 + Praat 기반 음향 분석"
 requires-python = ">=3.11"
 dependencies = [

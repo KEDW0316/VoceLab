@@ -41,8 +41,8 @@ export const mockScratchTakes: ScratchTake[] = [
 ];
 
 export const mockSessions: SessionSummary[] = [
-  { id: "20261204-1540-aa", created_at: "2026-12-04T15:40:00", label: "믹스보이스 G4 감각 좋았던 테이크", favorite: true, duration: 2.4, cpps: 8.91, cpps_status: "good" },
-  { id: "20261204-1520-bb", created_at: "2026-12-04T15:20:00", label: "5-tone 연구개 열림 체크", favorite: false, duration: 1.9, cpps: 7.4, cpps_status: "good" },
+  { id: "20261204-1540-aa", created_at: "2026-12-04T15:40:00", label: "믹스보이스 G4 감각 좋았던 테이크", memo: "턱 힘 빼고 어/오 사이 모음 유지할 때 F1≈H2 잘 붙음", favorite: true, duration: 2.4, cpps: 8.91, cpps_status: "good" },
+  { id: "20261204-1520-bb", created_at: "2026-12-04T15:20:00", label: "5-tone 연구개 열림 체크", memo: "상행 마지막 음에서 호흡 압력 과하지 않게 주의", favorite: false, duration: 1.9, cpps: 7.4, cpps_status: "good" },
 ];
 
 export const mockMetrics: Metric[] = [

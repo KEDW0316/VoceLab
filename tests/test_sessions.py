@@ -100,15 +100,18 @@ def test_api_scratch_takes_do_not_clutter_disk_until_saved(tmp_path, monkeypatch
     assert analyzed["session_id"] is None
     assert api.list_sessions() == []
 
-    # 사용자가 명시적으로 보관함에 저장(이름 + 즐겨찾기)할 때만 영속 저장됨
-    saved = api.save_take(label="고음 브릿지 좋음", favorite=True)
+    # 사용자가 명시적으로 보관함에 저장(이름 + 메모 + 즐겨찾기)할 때만 영속 저장됨
+    saved = api.save_take(
+        label="고음 브릿지 좋음", favorite=True, memo="연구개 살짝 들고 어/오 발음 유지"
+    )
     assert saved is not None
     assert saved["label"] == "고음 브릿지 좋음" and saved["favorite"] is True
+    assert saved["memo"] == "연구개 살짝 들고 어/오 발음 유지"
     sessions = api.list_sessions()
     assert len(sessions) == 1 and sessions[0]["id"] == saved["id"]
 
-    # 같은 임시 테이크를 다시 저장하면 중복 WAV를 만들지 않고 라벨만 업데이트
-    updated = api.save_take(label="고음 브릿지 베스트")
-    assert updated["id"] == saved["id"]
-    assert len(api.list_sessions()) == 1
-    assert api.list_sessions()[0]["label"] == "고음 브릿지 베스트"
+    # update_session_meta로 이름·메모 동시 수정 가능
+    meta_updated = api.update_session_meta(saved["id"], "고음 브릿지 베스트", "호흡 압력 과하지 않게")
+    assert meta_updated is not None
+    assert meta_updated["label"] == "고음 브릿지 베스트"
+    assert meta_updated["memo"] == "호흡 압력 과하지 않게"

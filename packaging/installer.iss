@@ -1,7 +1,7 @@
 ; Inno Setup 스크립트 — PyInstaller onefile(dist/VoceLab.exe)을 설치 마법사로 감싼다.
 ; CI(windows)에서 ISCC.exe packaging/installer.iss 로 컴파일 → dist/VoceLab-Setup.exe
 
-#define AppVersion "0.1.0"
+#define AppVersion "0.2.0"
 
 [Setup]
 AppName=VoceLab

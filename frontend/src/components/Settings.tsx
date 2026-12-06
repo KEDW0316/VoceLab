@@ -1,5 +1,6 @@
 import { type ReactNode } from "react";
-import { Keyboard, Mic, RefreshCw, Volume2 } from "lucide-react";
+import { FolderOpen, Keyboard, Mic, RefreshCw, Volume2 } from "lucide-react";
+import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import type { DevicesState } from "@/lib/useDevices";
 import { Modal } from "@/components/ui/modal";
@@ -73,9 +74,19 @@ export function Settings({ open, onClose, devices }: Props) {
         </div>
 
         <div className="flex items-center justify-between pt-1">
-          <Button variant="outline" size="sm" onClick={refresh}>
-            <RefreshCw className="h-3.5 w-3.5" /> {t("device.refresh")}
-          </Button>
+          <div className="flex items-center gap-1.5">
+            <Button variant="outline" size="sm" onClick={refresh}>
+              <RefreshCw className="h-3.5 w-3.5" /> {t("device.refresh")}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => api.open_logs_dir()}
+              title={t("settings.openLogs.title")}
+            >
+              <FolderOpen className="h-3.5 w-3.5" /> {t("settings.openLogs")}
+            </Button>
+          </div>
           <Button size="sm" onClick={onClose}>
             {t("settings.done")}
           </Button>

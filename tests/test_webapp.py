@@ -90,3 +90,13 @@ def test_frontend_api_bridge_guards_empty_pywebview_preload():
     assert "!!window.pywebview?.api" not in api_ts
     assert 'typeof (window.pywebview?.api' in api_ts and '.list_devices === "function"' in api_ts
 
+
+def test_crash_logging_writes_to_log_dir(tmp_path):
+    from vocelab.crashlog import log_client_error, setup_crash_logging
+
+    log_dir = setup_crash_logging(tmp_path)
+    log_client_error("test frontend error")
+    content = (log_dir / "vocelab.log").read_text(encoding="utf-8")
+    assert "test frontend error" in content
+
+

@@ -21,7 +21,7 @@ for _icon_file in (_ico, _icns):
 binaries = []
 hiddenimports = ["vocelab", "vocelab.webapp"]
 
-for pkg in ["parselmouth", "scipy", "numpy", "sounddevice", "soundfile", "webview"]:
+for pkg in ["parselmouth", "scipy", "numpy", "sounddevice", "soundfile", "webview", "pythonnet", "clr_loader"]:
     try:
         d, b, h = collect_all(pkg)
         datas += d
@@ -40,7 +40,10 @@ a = Analysis(
     hiddenimports=hiddenimports,
     hookspath=[],
     runtime_hooks=[],
-    excludes=["PySide6", "PyQt5", "PyQt6", "pyqtgraph", "matplotlib", "librosa", "numba", "tkinter", "IPython"],
+    excludes=[
+        "PySide6", "PyQt5", "PyQt6", "pyqtgraph", "matplotlib", "librosa",
+        "numba", "tkinter", "IPython", "pytest", "_pytest", "PIL",
+    ],
     cipher=block_cipher,
     noarchive=False,
 )

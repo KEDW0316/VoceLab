@@ -133,11 +133,12 @@ const mockApi: PyApi = {
     mockScratchState = mockScratchState.filter((x) => x.id !== scratchId);
     return true;
   },
-  async save_take(label = "", favorite = false, scratchId = null) {
+  async save_take(label = "", favorite = false, scratchId = null, memo = "") {
     const rec: SessionSummary = {
       id: `saved-${Date.now()}`,
       created_at: new Date().toISOString(),
       label: label.trim(),
+      memo: memo.trim(),
       favorite,
       duration: 2.2,
       cpps: null,
@@ -175,6 +176,15 @@ const mockApi: PyApi = {
     );
     return true;
   },
+  async update_session_meta(id, label, memo) {
+    let updated: SessionSummary | null = null;
+    mockSessionsState = mockSessionsState.map((s) => {
+      if (s.id !== id) return s;
+      updated = { ...s, label: label.trim(), memo: memo.trim() };
+      return updated;
+    });
+    return updated;
+  },
   async toggle_favorite(id) {
     let updated: SessionSummary | null = null;
     mockSessionsState = mockSessionsState.map((s) => {
@@ -187,9 +197,13 @@ const mockApi: PyApi = {
   async clear_unstarred_sessions(keepLabeled = true) {
     const before = mockSessionsState.length;
     mockSessionsState = mockSessionsState.filter(
-      (s) => s.favorite || (keepLabeled && s.label.trim().length > 0)
+      (s) => s.favorite || (keepLabeled && (s.label.trim().length > 0 || (s.memo ?? "").trim().length > 0))
     );
     return before - mockSessionsState.length;
+  },
+  async log_error() {},
+  async open_logs_dir() {
+    return "~/.vocelab/logs";
   },
 };
 

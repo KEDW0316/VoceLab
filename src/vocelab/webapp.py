@@ -19,6 +19,7 @@ from vocelab.analysis.metrics import VoiceMetrics, to_mono_f64
 from vocelab.analysis.rating import direction, rate
 from vocelab.analysis.references import reference_for
 from vocelab.audio import AudioEngine, input_devices, output_devices
+from vocelab.crashlog import log_client_error, open_logs_folder, setup_crash_logging
 from vocelab.dsp import (
     PRAAT_LOCK,
     detect_formants_live,
@@ -279,8 +280,9 @@ class Api:
         label: str = "",
         favorite: bool = False,
         scratch_id: str | None = None,
+        memo: str = "",
     ) -> dict | None:
-        """사용자가 남기기로 선택한 테이크만 이름·즐겨찾기와 함께 디스크 보관함에 저장한다."""
+        """사용자가 남기기로 선택한 테이크만 이름·메모·즐겨찾기와 함께 디스크 보관함에 저장한다."""
         target_scratch = None
         if scratch_id:
             target_scratch = next((x for x in self._scratch if x["id"] == scratch_id), None)
@@ -293,12 +295,15 @@ class Api:
         if data is None or len(data) == 0:
             return None
 
-        # 이미 저장된 임시 테이크라면 중복 생성 대신 이름/즐겨찾기만 갱신
+        # 이미 저장된 임시 테이크라면 중복 생성 대신 이름/메모/즐겨찾기만 갱신
         if target_scratch and target_scratch.get("saved_id"):
             existing_id = target_scratch["saved_id"]
             if self.store.get(existing_id) is not None:
-                if label.strip():
-                    self.store.set_label(existing_id, label)
+                self.store.update_meta(
+                    existing_id,
+                    label=label if label.strip() else None,
+                    memo=memo if memo.strip() else None,
+                )
                 if favorite:
                     self.store.set_favorite(existing_id, True)
                 doc = self.store.get(existing_id)
@@ -312,7 +317,12 @@ class Api:
             "metrics": [],
         }
         rec = self.store.save(
-            payload, data, sr, label=label.strip(), favorite=bool(favorite)
+            payload,
+            data,
+            sr,
+            label=label.strip(),
+            favorite=bool(favorite),
+            memo=memo.strip(),
         )
         if target_scratch is not None:
             target_scratch["saved_id"] = rec["id"]
@@ -343,6 +353,9 @@ class Api:
 
     def label_session(self, sid: str, label: str) -> bool:
         return self.store.set_label(sid, label)
+
+    def update_session_meta(self, sid: str, label: str, memo: str) -> dict | None:
+        return self.store.update_meta(sid, label=label, memo=memo)
 
     def toggle_favorite(self, sid: str) -> dict | None:
         return self.store.toggle_favorite(sid)
@@ -576,6 +589,13 @@ class Api:
         )
         return round(len(buf) / self.engine.samplerate, 3)
 
+    # 클라이언트 에러 로그 & 로그 폴더 열기
+    def log_error(self, message: str) -> None:
+        log_client_error(str(message))
+
+    def open_logs_dir(self) -> str:
+        return open_logs_folder()
+
     def play_scale_step(
         self,
         scale_key: str,
@@ -629,6 +649,7 @@ def _window_icon() -> str | None:
 
 
 def main() -> int:
+    setup_crash_logging()
     import webview
 
     index = _dist_index()

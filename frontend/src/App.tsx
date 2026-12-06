@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AudioLines, Bookmark, Check, Star, X } from "lucide-react";
+import { AudioLines, Bookmark, Check, Pencil, Star, StickyNote, X } from "lucide-react";
 import type { AnalysisResult, FormantFrame, PitchState, ScratchTake, SessionSummary } from "@/lib/types";
 import { api, whenBackendReady } from "@/lib/api";
 import { mockAnalysis } from "@/lib/mock";
@@ -63,6 +63,8 @@ export default function App() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [saveNameDraft, setSaveNameDraft] = useState("");
+  const [saveMemoDraft, setSaveMemoDraft] = useState("");
+  const [editingSavedTop, setEditingSavedTop] = useState(false);
 
   const [playing, setPlaying] = useState(false);
   const [playhead, setPlayhead] = useState(0);
@@ -250,6 +252,8 @@ export default function App() {
       setCurrentSessionId(null);
       setActiveScratchId(quick.scratch_id ?? null);
       setSaveNameDraft("");
+      setSaveMemoDraft("");
+      setEditingSavedTop(false);
       setPlayhead(0);
       setRegionEnd(null);
       refreshLists();
@@ -297,20 +301,25 @@ export default function App() {
     setActiveScratchId(scratchId);
     setCurrentSessionId(res.session_id ?? null);
     setSaveNameDraft("");
+    setSaveMemoDraft("");
+    setEditingSavedTop(false);
     setPlayhead(0);
     setRegionEnd(null);
     playCurrent(0, null, loop, speed, res.duration, res.session_id ?? null, scratchId);
   };
 
-  // 현재 또는 지정 임시 테이크를 보관함에 저장
+  // 현재 또는 지정 임시 테이크를 보관함에 저장 (이름 + 메모 동시 지원)
   const saveTakeToLibrary = async (favorite: boolean, scratchId?: string) => {
     const targetScratch = scratchId ?? activeScratchId;
     const label = scratchId ? "" : saveNameDraft.trim();
-    const saved = await api.save_take(label, favorite, targetScratch);
+    const memo = scratchId ? "" : saveMemoDraft.trim();
+    const saved = await api.save_take(label, favorite, targetScratch, memo);
     if (saved) {
       if (!scratchId || scratchId === activeScratchId) {
         setCurrentSessionId(saved.id);
         setSaveNameDraft("");
+        setSaveMemoDraft("");
+        setEditingSavedTop(false);
       }
       await refreshLists();
       setStatus({ key: "st.saved" });
@@ -325,6 +334,7 @@ export default function App() {
       setResult(res);
       setCurrentSessionId(id);
       setActiveScratchId(null);
+      setEditingSavedTop(false);
       setPlayhead(0);
       setRegionEnd(null);
       setStatus({ key: "st.loaded" });
@@ -337,6 +347,7 @@ export default function App() {
     setResult(res);
     setCurrentSessionId(id);
     setActiveScratchId(null);
+    setEditingSavedTop(false);
     setPlayhead(0);
     setRegionEnd(null);
     playCurrent(0, null, loop, speed, res.duration, id, null);
@@ -346,13 +357,15 @@ export default function App() {
     if (currentSessionId === id) {
       stopPlay();
       setCurrentSessionId(null);
+      setEditingSavedTop(false);
     }
     await api.delete_session(id);
     refreshLists();
   };
 
-  const renameSession = async (id: string, label: string) => {
-    await api.label_session(id, label);
+  const updateSessionMeta = async (id: string, label: string, memo: string) => {
+    await api.update_session_meta(id, label, memo);
+    setEditingSavedTop(false);
     refreshLists();
   };
 
@@ -445,18 +458,35 @@ export default function App() {
                 )}
               </div>
 
-              {/* 우측: 현재 테이크 즉시 이름 지정 & 보관 저장 / 즐겨찾기 */}
+              {/* 우측: 현재 테이크 즉시 이름 + 간단 메모 지정 & 보관 / 수정 */}
               {result && result.duration > 0 && (
-                activeSavedSession ? (
-                  <div className="flex items-center gap-1.5 text-xs">
-                    <span className="flex items-center gap-1 text-[11px] text-primary">
-                      <Check className="h-3.5 w-3.5" />
-                      {activeSavedSession.label || t("waveform.saved")}
-                    </span>
+                activeSavedSession && !editingSavedTop ? (
+                  <div className="flex min-w-0 max-w-[65%] items-center gap-1.5 text-xs">
+                    <button
+                      onClick={() => {
+                        setSaveNameDraft(activeSavedSession.label || "");
+                        setSaveMemoDraft(activeSavedSession.memo || "");
+                        setEditingSavedTop(true);
+                      }}
+                      title={t("waveform.editMeta")}
+                      className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-left hover:bg-secondary/70"
+                    >
+                      <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
+                      <span className="truncate text-[11px] font-medium text-primary">
+                        {activeSavedSession.label || t("waveform.saved")}
+                      </span>
+                      {activeSavedSession.memo && (
+                        <span className="flex min-w-0 items-center gap-1 truncate text-[11px] text-muted-foreground">
+                          <StickyNote className="h-3 w-3 shrink-0" />
+                          <span className="truncate">{activeSavedSession.memo}</span>
+                        </span>
+                      )}
+                      <Pencil className="h-3 w-3 shrink-0 text-muted-foreground/70" />
+                    </button>
                     <button
                       onClick={() => toggleFavorite(activeSavedSession.id)}
                       title={t("library.favToggle")}
-                      className="rounded p-1 hover:bg-secondary"
+                      className="shrink-0 rounded p-1 hover:bg-secondary"
                     >
                       <Star
                         className={`h-3.5 w-3.5 ${
@@ -467,8 +497,44 @@ export default function App() {
                       />
                     </button>
                   </div>
+                ) : activeSavedSession && editingSavedTop ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      value={saveNameDraft}
+                      onChange={(e) => setSaveNameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") updateSessionMeta(activeSavedSession.id, saveNameDraft, saveMemoDraft);
+                        else if (e.key === "Escape") setEditingSavedTop(false);
+                      }}
+                      placeholder={t("waveform.namePlaceholder")}
+                      className="w-32 rounded-md border border-primary/50 bg-background/80 px-2 py-0.5 text-[11px] text-foreground focus:outline-none"
+                    />
+                    <input
+                      value={saveMemoDraft}
+                      onChange={(e) => setSaveMemoDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") updateSessionMeta(activeSavedSession.id, saveNameDraft, saveMemoDraft);
+                        else if (e.key === "Escape") setEditingSavedTop(false);
+                      }}
+                      placeholder={t("waveform.memoPlaceholder")}
+                      className="w-52 rounded-md border border-border bg-background/80 px-2 py-0.5 text-[11px] text-foreground focus:border-primary/60 focus:outline-none"
+                    />
+                    <button
+                      onClick={() => updateSessionMeta(activeSavedSession.id, saveNameDraft, saveMemoDraft)}
+                      className="flex items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground hover:opacity-90"
+                    >
+                      <Check className="h-3 w-3" />
+                      {t("library.saveEdit")}
+                    </button>
+                    <button
+                      onClick={() => setEditingSavedTop(false)}
+                      className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 ) : (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <input
                       value={saveNameDraft}
                       onChange={(e) => setSaveNameDraft(e.target.value)}
@@ -476,7 +542,16 @@ export default function App() {
                         if (e.key === "Enter") saveTakeToLibrary(false);
                       }}
                       placeholder={t("waveform.namePlaceholder")}
-                      className="w-44 rounded-md border border-border bg-background/70 px-2 py-0.5 text-[11px] text-foreground placeholder:text-muted-foreground/55 focus:border-primary/60 focus:outline-none"
+                      className="w-32 rounded-md border border-border bg-background/70 px-2 py-0.5 text-[11px] text-foreground placeholder:text-muted-foreground/55 focus:border-primary/60 focus:outline-none"
+                    />
+                    <input
+                      value={saveMemoDraft}
+                      onChange={(e) => setSaveMemoDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") saveTakeToLibrary(false);
+                      }}
+                      placeholder={t("waveform.memoPlaceholder")}
+                      className="w-52 rounded-md border border-border bg-background/70 px-2 py-0.5 text-[11px] text-foreground placeholder:text-muted-foreground/55 focus:border-primary/60 focus:outline-none"
                     />
                     <button
                       onClick={() => saveTakeToLibrary(false)}
@@ -575,7 +650,7 @@ export default function App() {
             onPlaySession={playSession}
             onStopPlay={stopPlay}
             onDeleteSession={deleteSession}
-            onRenameSession={renameSession}
+            onUpdateMeta={updateSessionMeta}
             onToggleFavorite={toggleFavorite}
             onClearUntitled={clearUntitled}
           />

@@ -1,5 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { Bookmark, Check, Clock, FolderHeart, Pencil, Play, Sparkles, Square, Star, Trash2, X } from "lucide-react";
+import {
+  Bookmark,
+  Check,
+  Clock,
+  FolderHeart,
+  Pencil,
+  Play,
+  Sparkles,
+  Square,
+  Star,
+  StickyNote,
+  Trash2,
+  X,
+} from "lucide-react";
 import type { ScratchTake, SessionSummary } from "@/lib/types";
 import { useI18n } from "@/lib/i18n";
 
@@ -24,7 +37,7 @@ interface Props {
   onPlaySession: (id: string) => void;
   onStopPlay: () => void;
   onDeleteSession: (id: string) => void;
-  onRenameSession: (id: string, label: string) => void;
+  onUpdateMeta: (id: string, label: string, memo: string) => void;
   onToggleFavorite: (id: string) => void;
   onClearUntitled: () => void;
 }
@@ -41,30 +54,38 @@ export function SessionBar({
   onPlaySession,
   onStopPlay,
   onDeleteSession,
-  onRenameSession,
+  onUpdateMeta,
   onToggleFavorite,
   onClearUntitled,
 }: Props) {
   const { t } = useI18n();
   const [tab, setTab] = useState<"all" | "fav">("all");
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+  const [focusField, setFocusField] = useState<"label" | "memo">("label");
+  const [labelDraft, setLabelDraft] = useState("");
+  const [memoDraft, setMemoDraft] = useState("");
   const [confirmClean, setConfirmClean] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const memoInputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    if (editingId && inputRef.current) {
-      inputRef.current.focus();
-      inputRef.current.select();
+    if (!editingId) return;
+    if (focusField === "memo" && memoInputRef.current) {
+      memoInputRef.current.focus();
+      const len = memoInputRef.current.value.length;
+      memoInputRef.current.setSelectionRange(len, len);
+    } else if (titleInputRef.current) {
+      titleInputRef.current.focus();
+      titleInputRef.current.select();
     }
-  }, [editingId]);
+  }, [editingId, focusField]);
 
   const favCount = sessions.filter((s) => s.favorite).length;
   const untitledUnstarredCount = sessions.filter(
-    (s) => !s.favorite && !s.label?.trim()
+    (s) => !s.favorite && !s.label?.trim() && !s.memo?.trim()
   ).length;
 
-  // 즐겨찾기를 상단에 우선 정렬하되 각 그룹 내에서는 최신순 유지
   const sortedSessions = [...sessions].sort((a, b) => {
     const fa = a.favorite ? 1 : 0;
     const fb = b.favorite ? 1 : 0;
@@ -75,20 +96,22 @@ export function SessionBar({
   const visibleSessions =
     tab === "fav" ? sortedSessions.filter((s) => s.favorite) : sortedSessions;
 
-  const startRename = (s: SessionSummary) => {
+  const startEdit = (s: SessionSummary, field: "label" | "memo" = "label") => {
     setEditingId(s.id);
-    setDraft(s.label || "");
+    setFocusField(field);
+    setLabelDraft(s.label || "");
+    setMemoDraft(s.memo || "");
   };
 
-  const commitRename = (id: string) => {
-    onRenameSession(id, draft.trim());
+  const commitEdit = (id: string) => {
+    onUpdateMeta(id, labelDraft.trim(), memoDraft.trim());
     setEditingId(null);
   };
 
   return (
     <div className="vl-card flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* 1. 상단: 임시 테이크 비교 (디스크 저장 X, 최대 6개) */}
-      <div className="border-b border-white/[0.06] px-3 py-2.5">
+      {/* 1. 상단: 임시 테이크 비교 */}
+      <div className="border-b border-white/[0.06] px-3 py-2">
         <div className="mb-1.5 flex items-center justify-between">
           <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
             <Clock className="h-3.5 w-3.5 text-primary" />
@@ -100,7 +123,7 @@ export function SessionBar({
         </div>
 
         {scratchTakes.length === 0 ? (
-          <p className="py-1 text-[11px] leading-relaxed text-muted-foreground/75">
+          <p className="py-0.5 text-[11px] leading-relaxed text-muted-foreground/75">
             {t("library.scratchEmpty")}
           </p>
         ) : (
@@ -157,7 +180,7 @@ export function SessionBar({
         )}
       </div>
 
-      {/* 2. 하단: 영구 보관함 (즐겨찾기 탭 + 인라인 이름 수정 + 무제 일괄 정리) */}
+      {/* 2. 보관함 헤더 */}
       <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2">
         <div className="flex items-center gap-1.5">
           <FolderHeart className="h-3.5 w-3.5 text-primary" />
@@ -167,7 +190,6 @@ export function SessionBar({
         </div>
 
         <div className="flex items-center gap-1">
-          {/* 전체 / 즐겨찾기 필터 */}
           <div className="flex overflow-hidden rounded-md border border-border bg-secondary/30 text-[11px]">
             <button
               onClick={() => setTab("all")}
@@ -191,9 +213,8 @@ export function SessionBar({
             </button>
           </div>
 
-          {/* 예전 자동저장 '무제' 기록 일괄 정리 버튼 */}
-          {untitledUnstarredCount > 0 && (
-            confirmClean ? (
+          {untitledUnstarredCount > 0 &&
+            (confirmClean ? (
               <div className="flex items-center gap-1">
                 <button
                   onClick={() => {
@@ -220,13 +241,12 @@ export function SessionBar({
                 <Sparkles className="h-2.5 w-2.5" />
                 {t("library.cleanUntitled")}
               </button>
-            )
-          )}
+            ))}
         </div>
       </div>
 
-      {/* 세로 리스트 영역 */}
-      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
+      {/* 3. 보관함 세로 리스트 (이름 + 메모 동시 표시 & 인라인 편집) */}
+      <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2">
         {visibleSessions.length === 0 ? (
           <div className="flex h-full items-center justify-center px-4 py-6 text-center text-xs leading-relaxed text-muted-foreground/70">
             {tab === "fav" ? t("library.emptyFav") : t("library.emptyAll")}
@@ -243,88 +263,110 @@ export function SessionBar({
                 onClick={() => {
                   if (!isEditing) onLoadSession(s.id);
                 }}
-                className={`group flex items-center gap-2 rounded-md border px-2.5 py-2 transition-colors cursor-pointer ${
+                className={`group rounded-md border px-2.5 py-2 transition-colors cursor-pointer ${
                   selected
                     ? "border-primary/50 bg-primary/12"
                     : "border-transparent bg-secondary/35 hover:bg-secondary/65"
                 }`}
               >
-                {/* ★ 즐겨찾기 버튼 (항상 노출) */}
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleFavorite(s.id);
-                  }}
-                  title={t("library.favToggle")}
-                  className="shrink-0 rounded p-1 transition-colors hover:bg-secondary"
-                >
-                  <Star
-                    className={`h-4 w-4 ${
-                      s.favorite
-                        ? "fill-amber-400 text-amber-400"
-                        : "text-muted-foreground/50 hover:text-amber-400"
-                    }`}
-                  />
-                </button>
-
-                {/* 재생 / 정지 버튼 */}
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (isThisPlaying) onStopPlay();
-                    else onPlaySession(s.id);
-                  }}
-                  title={t("library.play")}
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary transition-colors hover:bg-primary/30"
-                >
-                  {isThisPlaying ? (
-                    <Square className="h-3 w-3 fill-current" />
-                  ) : (
-                    <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
-                  )}
-                </button>
-
-                {/* 제목 (원클릭/연필 인라인 이름 수정) + 메타 정보 */}
-                <div className="min-w-0 flex-1">
-                  {isEditing ? (
-                    <div
-                      className="flex items-center gap-1"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <input
-                        ref={inputRef}
-                        value={draft}
-                        onChange={(e) => setDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") commitRename(s.id);
-                          else if (e.key === "Escape") setEditingId(null);
-                        }}
-                        onBlur={() => commitRename(s.id)}
-                        placeholder={t("library.renamePlaceholder")}
-                        className="w-full rounded border border-primary/60 bg-background px-2 py-0.5 text-xs text-foreground outline-none"
-                      />
-                      <button
-                        onMouseDown={(e) => {
+                {isEditing ? (
+                  <div
+                    className="space-y-1.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <input
+                      ref={titleInputRef}
+                      value={labelDraft}
+                      onChange={(e) => setLabelDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
                           e.preventDefault();
-                          commitRename(s.id);
-                        }}
-                        className="rounded p-1 text-primary hover:bg-secondary"
+                          commitEdit(s.id);
+                        } else if (e.key === "Escape") {
+                          setEditingId(null);
+                        }
+                      }}
+                      placeholder={t("library.renamePlaceholder")}
+                      className="w-full rounded border border-primary/60 bg-background px-2 py-1 text-xs font-medium text-foreground outline-none"
+                    />
+                    <textarea
+                      ref={memoInputRef}
+                      rows={2}
+                      value={memoDraft}
+                      onChange={(e) => setMemoDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          commitEdit(s.id);
+                        } else if (e.key === "Escape") {
+                          setEditingId(null);
+                        }
+                      }}
+                      placeholder={t("library.memoPlaceholder")}
+                      className="w-full resize-none rounded border border-border bg-background/90 px-2 py-1 text-[11px] leading-snug text-foreground outline-none focus:border-primary/60"
+                    />
+                    <div className="flex justify-end gap-1.5">
+                      <button
+                        onClick={() => setEditingId(null)}
+                        className="rounded border border-border px-2 py-0.5 text-[10px] text-muted-foreground hover:bg-secondary hover:text-foreground"
                       >
-                        <Check className="h-3.5 w-3.5" />
+                        {t("library.cancelEdit")}
+                      </button>
+                      <button
+                        onClick={() => commitEdit(s.id)}
+                        className="flex items-center gap-1 rounded bg-primary px-2.5 py-0.5 text-[10px] font-semibold text-primary-foreground hover:opacity-90"
+                      >
+                        <Check className="h-3 w-3" />
+                        {t("library.saveEdit")}
                       </button>
                     </div>
-                  ) : (
-                    <>
+                  </div>
+                ) : (
+                  <div className="flex items-start gap-2">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleFavorite(s.id);
+                      }}
+                      title={t("library.favToggle")}
+                      className="mt-0.5 shrink-0 rounded p-1 transition-colors hover:bg-secondary"
+                    >
+                      <Star
+                        className={`h-4 w-4 ${
+                          s.favorite
+                            ? "fill-amber-400 text-amber-400"
+                            : "text-muted-foreground/50 hover:text-amber-400"
+                        }`}
+                      />
+                    </button>
+
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (isThisPlaying) onStopPlay();
+                        else onPlaySession(s.id);
+                      }}
+                      title={t("library.play")}
+                      className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary transition-colors hover:bg-primary/30"
+                    >
+                      {isThisPlaying ? (
+                        <Square className="h-3 w-3 fill-current" />
+                      ) : (
+                        <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+                      )}
+                    </button>
+
+                    <div className="min-w-0 flex-1">
                       <div
                         onDoubleClick={(e) => {
                           e.stopPropagation();
-                          startRename(s);
+                          startEdit(s, "label");
                         }}
                         onClick={(e) => {
                           if (!s.label) {
                             e.stopPropagation();
                             onLoadSession(s.id);
-                            startRename(s);
+                            startEdit(s, "label");
                           }
                         }}
                         className={`truncate text-xs font-medium ${
@@ -335,38 +377,61 @@ export function SessionBar({
                       >
                         {s.label || t("library.untitled")}
                       </div>
-                      <div className="num mt-0.5 flex items-center gap-2 text-[10px] text-muted-foreground">
+
+                      {s.memo ? (
+                        <div
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            startEdit(s, "memo");
+                          }}
+                          title={t("library.rename")}
+                          className="mt-0.5 flex items-start gap-1 text-[11px] leading-snug text-muted-foreground/95 hover:text-foreground"
+                        >
+                          <StickyNote className="mt-0.5 h-3 w-3 shrink-0 text-primary/75" />
+                          <span className="line-clamp-2 whitespace-pre-line">{s.memo}</span>
+                        </div>
+                      ) : null}
+
+                      <div className="num mt-1 flex items-center gap-2 text-[10px] text-muted-foreground/80">
                         <span>{s.duration.toFixed(1)}s</span>
                         <span>·</span>
                         <span>{fmtDate(s.created_at)}</span>
+                        {!s.memo && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              startEdit(s, "memo");
+                            }}
+                            className="ml-1 rounded px-1 py-0.2 font-sans text-[10px] text-muted-foreground/70 hover:bg-secondary hover:text-primary"
+                          >
+                            {t("library.addMemo")}
+                          </button>
+                        )}
                       </div>
-                    </>
-                  )}
-                </div>
+                    </div>
 
-                {/* 우측 액션: 이름 수정 & 삭제 (항상 보기 편하게 배치) */}
-                {!isEditing && (
-                  <div className="flex shrink-0 items-center gap-0.5">
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        startRename(s);
-                      }}
-                      title={t("library.rename")}
-                      className="rounded p-1 text-muted-foreground/70 transition-colors hover:bg-secondary hover:text-foreground"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteSession(s.id);
-                      }}
-                      title={t("library.delete")}
-                      className="rounded p-1 text-muted-foreground/70 transition-colors hover:bg-secondary hover:text-danger"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startEdit(s, "label");
+                        }}
+                        title={t("library.rename")}
+                        className="rounded p-1 text-muted-foreground/70 transition-colors hover:bg-secondary hover:text-foreground"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteSession(s.id);
+                        }}
+                        title={t("library.delete")}
+                        className="rounded p-1 text-muted-foreground/70 transition-colors hover:bg-secondary hover:text-danger"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
